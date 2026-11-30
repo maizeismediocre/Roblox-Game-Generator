@@ -6,9 +6,9 @@
 # template (page 1, Check for updates) updates the app as well. Before that it runs the copy built into it.
 # The exe itself comes from the Releases page: once a day (and from its own Check for updates button) the window
 # compares the installed exe's version with the latest release and, if there is a newer one, offers to open that
-# page. Running the downloaded exe once replaces the installed copy (Install-AppExe).
-# Once the template is downloaded, an exe started from anywhere other than %LOCALAPPDATA%\Roblox Game Maker only
-# installs: it copies itself there if it is newer, opens that copy and closes (Start-InstalledApp).
+# page. Running the downloaded exe updates the installed copy (Invoke-Installer).
+# The exe started from anywhere other than %LOCALAPPDATA%\Roblox Game Maker (usually Downloads) is only the
+# installer: it installs or updates the copy there, opens it and closes (Invoke-Installer).
 #
 #   Page 1 checks this PC: Git, the game template, Claude Code and its sign-in, Python, Roblox Studio and its
 #          MCP server, and the optional extras. Anything missing gets a button. Every install asks first and runs
@@ -634,8 +634,8 @@ function Save-AppIcon([string]$Path) {
 }
 
 function Install-AppExe {
-    # keeps a copy of the exe next to the template, so the shortcut doesn't depend on the file in Downloads.
-    # A newer exe that is run from somewhere else replaces it.
+    # makes sure the installed copy exists, so the shortcut doesn't depend on the file in Downloads
+    # (Invoke-Installer normally put it there already). Never swaps a newer installed copy for an older one.
     if (-not $AppExe -or -not (Test-Path -LiteralPath $AppExe)) { return $false }
     if (Test-Inside $AppExe $InstalledExe) { return $true }
     try {
@@ -653,26 +653,116 @@ function Install-AppExe {
     } catch { return (Test-Path -LiteralPath $InstalledExe) }
 }
 
-function Start-InstalledApp {
-    # Started from anywhere else (Downloads), the exe only installs: Install-AppExe has copied it if it was newer,
-    # then this starts the installed copy and this one closes. So whichever file is double-clicked, the copy the
-    # desktop shortcut opens is the one that runs, and the update check reads the version that is in use.
-    # $true when the installed copy was started.
-    if (-not $AppExe -or -not (Test-Path -LiteralPath $InstalledExe)) { return $false }
-    if (Test-Inside $AppExe $InstalledExe) { return $false }
+function Initialize-Ui {
+    [void][RGT.Native]::SetProcessDPIAware()
+    [System.Windows.Forms.Application]::EnableVisualStyles()
+    $gr = [System.Drawing.Graphics]::FromHwnd([IntPtr]::Zero)
+    $script:Scale = $gr.DpiX / 96.0
+    $gr.Dispose()
+    $script:BaseFont = New-Object System.Drawing.Font('Segoe UI', 10)
+}
+
+function Invoke-Installer {
+    # Started from anywhere other than the installed copy (usually Downloads), the exe is only the installer: it
+    # copies itself to %LOCALAPPDATA%\Roblox Game Maker, puts the shortcut on the desktop, opens the installed copy
+    # and closes. If the installed copy is already this version or newer, it just opens that.
+    # So the app always runs from one place, and the update check reads the version that is in use.
+    # $true when this copy is done and should close.
+    if (-not $AppExe -or (Test-Inside $AppExe $InstalledExe)) { return $false }
     $mv = Get-ExeVersion $AppExe
     $iv = Get-ExeVersion $InstalledExe
-    # a newer copy that couldn't be installed keeps running from here, rather than handing over to an older one
-    if (-not $iv -or ($mv -and $iv -lt $mv)) { return $false }
-    # let go of the one-window lock first, or the installed copy would think a window is already open
-    $script:OneWindow.ReleaseMutex()
-    try {
-        Start-Process -FilePath $InstalledExe -WorkingDirectory $AppHome
-        return $true
-    } catch {
-        try { [void]$script:OneWindow.WaitOne(0) } catch {}
-        return $false
+    if ($iv -and (-not $mv -or $iv -ge $mv)) {
+        try { Start-Process -FilePath $InstalledExe -WorkingDirectory $AppHome; return $true } catch { return $false }
     }
+    $update = [bool]$iv
+    Initialize-Ui
+    $verb = 'Install'
+    if ($update) { $verb = 'Update' }
+    $W = S 460
+
+    $form = New-Object System.Windows.Forms.Form
+    $form.Text = "$verb $AppName"
+    $form.Font = $script:BaseFont
+    try { $form.Icon = [System.Drawing.Icon]::FromHandle((New-AppBitmap (S 32)).GetHicon()) } catch {}
+    $form.StartPosition = 'CenterScreen'
+    $form.FormBorderStyle = 'FixedDialog'
+    $form.MaximizeBox = $false
+    $form.MinimizeBox = $false
+    $form.AutoSize = $true
+    $form.AutoSizeMode = 'GrowAndShrink'
+    $form.Padding = New-Object System.Windows.Forms.Padding((S 14))
+
+    $row = New-Flow 'LeftToRight'
+    $pic = New-Object System.Windows.Forms.PictureBox
+    $pic.Image = New-AppBitmap (S 64)
+    $pic.SizeMode = 'AutoSize'
+    $pic.Margin = New-Object System.Windows.Forms.Padding(0, (S 3), (S 12), 0)
+    $row.Controls.Add($pic)
+    $col = New-Flow 'TopDown'
+    if ($update) {
+        $col.Controls.Add((New-Label "Update $AppName to version $(Format-AppVersion $mv)" $W -Bold -Size 12))
+        $col.Controls.Add((New-Label "Version $(Format-AppVersion $iv) is installed on this PC. This replaces it with the new version. Your games, your settings and the game template stay as they are." $W))
+    } else {
+        $col.Controls.Add((New-Label "Install $AppName $(Format-AppVersion $mv)" $W -Bold -Size 12))
+        $col.Controls.Add((New-Label "This puts $AppName in your Windows user folder (no administrator needed):`n$AppHome`n`nIt also puts a '$AppName' shortcut on your desktop. Open it from that shortcut from now on." $W))
+    }
+    $col.Controls.Add((New-Label "When it has finished, $AppName opens, and you can delete this downloaded file." $W))
+    $note = New-Label '' $W
+    $note.Visible = $false
+    $col.Controls.Add($note)
+    $buttons = New-Flow 'LeftToRight'
+    $buttons.Margin = New-Object System.Windows.Forms.Padding(0, (S 10), 0, 0)
+    $go = New-Button $verb
+    $go.Font = New-Object System.Drawing.Font($script:BaseFont.FontFamily, 10, [System.Drawing.FontStyle]::Bold)
+    $cancel = New-Button 'Cancel'
+    $cancel.DialogResult = 'Cancel'
+    $buttons.Controls.Add($go)
+    $buttons.Controls.Add($cancel)
+    $col.Controls.Add($buttons)
+    $row.Controls.Add($col)
+    $form.Controls.Add($row)
+    $form.AcceptButton = $go
+    $form.CancelButton = $cancel
+
+    $script:InstallDone = $false
+    $script:InstallForm = $form
+    $script:InstallNote = $note
+    $script:InstallVerb = $verb
+    $script:InstallUpdate = $update
+    $go.Add_Click({
+        # the installed copy can't be replaced while it is open
+        $lock = New-Object System.Threading.Mutex($false, 'Local\RobloxGameMaker')
+        $free = $false
+        try { $free = $lock.WaitOne(0) } catch [System.Threading.AbandonedMutexException] { $free = $true }
+        if (-not $free) {
+            $lock.Dispose()
+            $script:InstallNote.Text = "$AppName is open. Close its window, then press $($script:InstallVerb) again."
+            $script:InstallNote.Visible = $true
+            return
+        }
+        try {
+            New-Item -ItemType Directory -Force -Path $AppHome | Out-Null
+            Copy-Item -LiteralPath $AppExe -Destination $InstalledExe -Force
+            if (-not $script:InstallUpdate) { [void](New-AppShortcut) }
+            $script:InstallDone = $true
+            $script:InstallForm.Close()
+        } catch {
+            $script:InstallNote.Text = "That didn't work: $($_.Exception.Message)`nClose any $AppName window and try again."
+            $script:InstallNote.Visible = $true
+        } finally {
+            $lock.ReleaseMutex()
+            $lock.Dispose()
+        }
+    })
+    $con = [RGT.Native]::GetConsoleWindow()
+    if ($con -ne [IntPtr]::Zero) { [void][RGT.Native]::ShowWindow($con, 0) }
+    [void]$form.ShowDialog()
+    if ($script:InstallDone) {
+        try { Start-Process -FilePath $InstalledExe -WorkingDirectory $AppHome } catch {
+            [void][System.Windows.Forms.MessageBox]::Show("$AppName is installed, but it didn't open. Open it with the '$AppName' shortcut on your desktop.", $AppName, 'OK', 'Information')
+        }
+    }
+    $true
 }
 
 function New-AppShortcut {
@@ -723,7 +813,7 @@ function Get-Template {
         Read-Genres
         $lnk = New-AppShortcut
         $t = 'The template is downloaded.'
-        if ($lnk) { $t += "`n`nFrom now on, open this window with the '$AppName' shortcut on your desktop. You can delete the file you downloaded." }
+        if ($lnk) { $t += "`n`nFrom now on, open this window with the '$AppName' shortcut on your desktop." }
         Show-Info $t
     } else {
         Show-Info "The download didn't finish. Check the internet connection, then press Download again."
@@ -768,7 +858,7 @@ function Get-LatestAppVersion {
 
 function Update-AppExe([switch]$Auto) {
     # says when the Releases page has a newer exe than the installed one (the one the desktop shortcut opens) and
-    # opens that page. Running the downloaded exe once replaces the installed copy (Install-AppExe).
+    # opens that page. Running the downloaded exe updates the installed copy (Invoke-Installer).
     # With -Auto (the daily check) it says nothing unless there is a newer version.
     if (-not $AppExe) { return }
     $have = Get-ExeVersion $InstalledExe
@@ -790,8 +880,9 @@ function Update-AppExe([switch]$Auto) {
             "Open that page now? Then:`n" +
             "1. Download RobloxGameMaker.exe.`n" +
             "2. Close this window.`n" +
-            "3. Double-click the file you downloaded. If Windows shows 'Windows protected your PC', click More info, then Run anyway.`n`n" +
-            "It replaces the old version and opens it. From then on the desktop shortcut opens the new version, so you can delete the downloaded file. Your games and settings stay as they are."
+            "3. Double-click the file you downloaded. If Windows shows 'Windows protected your PC', click More info, then Run anyway.`n" +
+            "4. Press Update.`n`n" +
+            "It replaces the old version and opens it. The desktop shortcut opens the new version from then on, so you can delete the downloaded file. Your games and settings stay as they are."
         if (Confirm-Box "Update $AppName" $t) { Start-Process "$RepoUrl/releases/latest" }
     } finally { Set-Busy $false '' }
 }
@@ -1672,12 +1763,7 @@ function Start-Setup {
 }
 
 function Show-Main {
-    [void][RGT.Native]::SetProcessDPIAware()
-    [System.Windows.Forms.Application]::EnableVisualStyles()
-    $gr = [System.Drawing.Graphics]::FromHwnd([IntPtr]::Zero)
-    $script:Scale = $gr.DpiX / 96.0
-    $gr.Dispose()
-    $script:BaseFont = New-Object System.Drawing.Font('Segoe UI', 10)
+    Initialize-Ui
     $W = S 820
 
     $form = New-Object System.Windows.Forms.Form
@@ -1955,6 +2041,8 @@ function Invoke-SelfTest {
 $script:Template = Find-Template
 if ($WriteIcon) { Save-AppIcon $WriteIcon; return }
 if ($SelfTest) { Invoke-SelfTest; return }
+# the exe in Downloads (or anywhere but its installed place) only installs, then opens the installed copy
+if (Invoke-Installer) { return }
 # Only one window at a time: two could start two downloads into the same template folder, or two installs at once.
 # You can still make as many games as you like, one after another, from the one window.
 $script:OneWindow = New-Object System.Threading.Mutex($false, 'Local\RobloxGameMaker')
@@ -1971,10 +2059,6 @@ if (-not $mine) {
     return
 }
 Read-Genres
-# a newer exe run from Downloads updates the installed copy the desktop shortcut opens
-if ($script:Template -and $AppExe) { [void](Install-AppExe) }
-# ...and then opens it instead of running from Downloads
-if (Start-InstalledApp) { return }
 try { Show-Main }
 catch {
     $con = [RGT.Native]::GetConsoleWindow()
