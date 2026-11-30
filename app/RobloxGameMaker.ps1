@@ -48,7 +48,6 @@ $RepoMatch  = '(?i)^(https://github\.com/|git@github\.com:)maizeismediocre/Roblo
 $InstallDir = Join-Path $env:LOCALAPPDATA 'Roblox Game Maker\template'
 $AppHome    = Split-Path -Parent $InstallDir                 # %LOCALAPPDATA%\Roblox Game Maker
 $InstalledExe = Join-Path $AppHome 'Roblox Game Maker.exe'
-$ReleaseApi = 'https://api.github.com/repos/maizeismediocre/Roblox-Game-Generator/releases/latest'
 # set by the exe launcher; empty when this script is run with powershell -File
 $AppExe     = ''
 $fromLauncher = Get-Variable -Name RgtExePath -ValueOnly -ErrorAction SilentlyContinue
@@ -840,11 +839,15 @@ function Get-TemplateUpdate {
 }
 
 function Get-LatestAppVersion {
-    # the version of the newest release on the official Releases page, or $null
-    $b = Get-WebBytes $ReleaseApi 15 1048576
-    if (-not $b) { return $null }
-    try { $j = [Text.Encoding]::UTF8.GetString($b) | ConvertFrom-Json } catch { return $null }
-    ConvertTo-AppVersion "$($j.tag_name)"
+    # the newest release on the official Releases page: Version, or $null with State busy (GitHub turned the check
+    # away for now) or offline. It reads where releases/latest redirects to (.../releases/tag/v1.2.3) rather than
+    # asking api.github.com, which allows only 60 checks an hour from one internet connection.
+    $s = Get-WebStatus "$RepoUrl/releases/latest" 15
+    $v = $null
+    if ($s.Location -match '/releases/tag/([^/?#]+)') { $v = ConvertTo-AppVersion ([Uri]::UnescapeDataString($Matches[1])) }
+    $state = 'offline'
+    if ($v) { $state = 'ok' } elseif ($s.Status -in 403, 429) { $state = 'busy' }
+    [pscustomobject]@{ State = $state; Version = $v }
 }
 
 function Update-All([switch]$Auto) {
@@ -859,15 +862,18 @@ function Update-All([switch]$Auto) {
         $tu = Get-TemplateUpdate
         $have = $null
         $new = $null
+        $latest = $null
         $appNew = $false
         if ($AppExe) {
             $have = Get-ExeVersion $InstalledExe
             if (-not $have) { $have = Get-ExeVersion $AppExe }
-            $new = Get-LatestAppVersion
+            $latest = Get-LatestAppVersion
+            $new = $latest.Version
             $appNew = $new -and (-not $have -or $new -gt $have)
         }
         $tplNew = $tu -and $tu.State -eq 'behind'
-        $offline = ($tu -and $tu.State -eq 'offline') -or ($AppExe -and -not $new)
+        $busy = $AppExe -and $latest.State -eq 'busy'
+        $offline = ($tu -and $tu.State -eq 'offline') -or ($AppExe -and $latest.State -eq 'offline')
         $blocked = ''
         if ($tu -and $tu.State -eq 'changed') {
             $blocked = "A newer game template is on GitHub, but files in the template folder were changed, so it can't be updated (that would overwrite them).`nFolder: $($script:Template)"
@@ -876,6 +882,7 @@ function Update-All([switch]$Auto) {
         if (-not $tplNew -and -not $appNew) {
             if ($Auto) { return }
             if ($blocked) { Show-Info $blocked; return }
+            if ($busy -and -not $offline) { Show-Info "GitHub is busy and didn't answer the update check. Try again in an hour."; return }
             if ($offline) { Show-Info "Couldn't reach GitHub to check for updates. Check the internet connection and try again."; return }
             $t = 'Everything is up to date.'
             if ($have) { $t += " $AppName is version $(Format-AppVersion $have)." }
@@ -1234,6 +1241,37 @@ function Get-WebBytes([string]$Url, [int]$TimeoutSec = 15, [int]$MaxBytes = 2097
         if (-not $b -or $b.Length -gt $MaxBytes) { return $null }
         return ,$b
     } catch { return $null }
+}
+
+function Get-WebStatus([string]$Url, [int]$TimeoutSec = 15) {
+    # asks for a page without following a redirect and without freezing the window: Status (the HTTP code, 0 when
+    # nothing answered) and Location (where a redirect points, or '')
+    $out = [pscustomobject]@{ Status = 0; Location = '' }
+    try {
+        [Net.ServicePointManager]::SecurityProtocol = [Net.ServicePointManager]::SecurityProtocol -bor [Net.SecurityProtocolType]::Tls12
+        $q = [Net.HttpWebRequest]::Create($Url)
+        $q.Method = 'HEAD'
+        $q.AllowAutoRedirect = $false
+        $q.UserAgent = 'RobloxGameMaker'
+        $task = $q.GetResponseAsync()
+        $sw = [System.Diagnostics.Stopwatch]::StartNew()
+        while (-not $task.IsCompleted) {
+            if ($script:Form) { [System.Windows.Forms.Application]::DoEvents() }
+            if ($sw.Elapsed.TotalSeconds -gt $TimeoutSec) { $q.Abort(); return $out }
+            Start-Sleep -Milliseconds 100
+        }
+        $r = $null
+        if ($task.IsFaulted) {
+            $e = $task.Exception.InnerException
+            if ($e -is [Net.WebException] -and $e.Response) { $r = $e.Response }
+        } else { $r = $task.Result }
+        if ($r) {
+            $out.Status = [int]$r.StatusCode
+            $out.Location = "$($r.Headers['Location'])"
+            $r.Close()
+        }
+    } catch {}
+    $out
 }
 
 function Read-ImageFile([string]$Path) {
