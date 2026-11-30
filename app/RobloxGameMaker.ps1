@@ -4,6 +4,9 @@
 # workflow .github/workflows/release.yml builds it from this repo for every release.
 # Once the template is downloaded, the exe runs the copy of this script inside the template, so updating the
 # template (page 1, Check for updates) updates the app as well. Before that it runs the copy built into it.
+# The exe itself comes from the Releases page: once a day (and from its own Check for updates button) the window
+# compares the installed exe's version with the latest release and, if there is a newer one, offers to open that
+# page. Running the downloaded exe once replaces the installed copy (Install-AppExe).
 #
 #   Page 1 checks this PC: Git, the game template, Claude Code and its sign-in, Python, Roblox Studio and its
 #          MCP server, and the optional extras. Anything missing gets a button. Every install asks first and runs
@@ -43,6 +46,7 @@ $RepoMatch  = '(?i)^(https://github\.com/|git@github\.com:)maizeismediocre/Roblo
 $InstallDir = Join-Path $env:LOCALAPPDATA 'Roblox Game Maker\template'
 $AppHome    = Split-Path -Parent $InstallDir                 # %LOCALAPPDATA%\Roblox Game Maker
 $InstalledExe = Join-Path $AppHome 'Roblox Game Maker.exe'
+$ReleaseApi = 'https://api.github.com/repos/maizeismediocre/Roblox-Game-Generator/releases/latest'
 # set by the exe launcher; empty when this script is run with powershell -File
 $AppExe     = ''
 $fromLauncher = Get-Variable -Name RgtExePath -ValueOnly -ErrorAction SilentlyContinue
@@ -242,6 +246,29 @@ function Test-Template {
         $ver += '.'
     }
     New-Row template 'Game template' ok "Official copy, with CLAUDE.md and the skills.$ver" @((Act 'Check for updates' 'template-update'))
+}
+
+function ConvertTo-AppVersion([string]$Text) {
+    # "v1.2.0" or "1.2.0.0" -> [Version] 1.2.0.0; $null if it isn't a version
+    $t = "$Text".Trim().TrimStart('v', 'V')
+    if ($t -notmatch '^\d{1,5}(\.\d{1,5}){0,3}$') { return $null }
+    $p = @($t.Split('.'))
+    while ($p.Count -lt 4) { $p += '0' }
+    [Version]($p -join '.')
+}
+function Get-ExeVersion([string]$Path) {
+    if (-not $Path -or -not (Test-Path -LiteralPath $Path)) { return $null }
+    try { ConvertTo-AppVersion ([Diagnostics.FileVersionInfo]::GetVersionInfo($Path).FileVersion) } catch { $null }
+}
+function Format-AppVersion($V) { '{0}.{1}.{2}' -f $V.Major, $V.Minor, $V.Build }
+
+function Test-App {
+    # only when started from the exe: run with powershell -File, there is no exe to update
+    $v = Get-ExeVersion $InstalledExe
+    if (-not $v) { $v = Get-ExeVersion $AppExe }
+    $ver = ''
+    if ($v) { $ver = "Version $(Format-AppVersion $v). " }
+    New-Row app $AppName ok "${ver}This window. Once a day it looks on GitHub for a newer version and asks before updating." @((Act 'Check for updates' 'app-update'))
 }
 
 function Test-Claude {
@@ -497,7 +524,10 @@ function Get-Result([string]$Key) { $script:Results | Where-Object { $_.Key -eq 
 function Get-AllChecks {
     # one at a time: Test-Pillow reads the Python result
     $script:Results = @()
-    foreach ($t in 'Test-Git', 'Test-Template', 'Test-Claude', 'Test-SignIn', 'Test-KeySettings', 'Test-Python', 'Test-Studio', 'Test-Mcp', 'Test-Pillow', 'Test-GitHub') {
+    $tests = @('Test-Git', 'Test-Template')
+    if ($AppExe) { $tests += 'Test-App' }
+    $tests += 'Test-Claude', 'Test-SignIn', 'Test-KeySettings', 'Test-Python', 'Test-Studio', 'Test-Mcp', 'Test-Pillow', 'Test-GitHub'
+    foreach ($t in $tests) {
         $script:Results += & $t
     }
     $script:Results
@@ -704,6 +734,55 @@ function Update-Template {
     } finally { Set-Busy $false '' }
 }
 
+function Get-LatestAppVersion {
+    # the version of the newest release on the official Releases page, or $null
+    $b = Get-WebBytes $ReleaseApi 15 1048576
+    if (-not $b) { return $null }
+    try { $j = [Text.Encoding]::UTF8.GetString($b) | ConvertFrom-Json } catch { return $null }
+    ConvertTo-AppVersion "$($j.tag_name)"
+}
+
+function Update-AppExe([switch]$Auto) {
+    # says when the Releases page has a newer exe than the installed one (the one the desktop shortcut opens) and
+    # opens that page. Running the downloaded exe once replaces the installed copy (Install-AppExe).
+    # With -Auto (the daily check) it says nothing unless there is a newer version.
+    if (-not $AppExe) { return }
+    $have = Get-ExeVersion $InstalledExe
+    if (-not $have) { $have = Get-ExeVersion $AppExe }
+    Set-Busy $true 'Checking for a newer version of this app...'
+    try {
+        $new = Get-LatestAppVersion
+        if (-not $new) {
+            if (-not $Auto) { Show-Info "Couldn't reach GitHub to check for a newer version. Check the internet connection and try again." }
+            return
+        }
+        if ($have -and $new -le $have) {
+            if (-not $Auto) { Show-Info "$AppName is up to date (version $(Format-AppVersion $have))." }
+            return
+        }
+        $from = ''
+        if ($have) { $from = " You have version $(Format-AppVersion $have)." }
+        $t = "Version $(Format-AppVersion $new) of $AppName is on the official Releases page.$from`n`n" +
+            "Open that page now? Then:`n" +
+            "1. Download RobloxGameMaker.exe.`n" +
+            "2. Close this window.`n" +
+            "3. Double-click the file you downloaded. If Windows shows 'Windows protected your PC', click More info, then Run anyway.`n`n" +
+            "It replaces the old version, and the desktop shortcut opens the new one from then on. You can then delete the downloaded file. Your games and settings stay as they are."
+        if (Confirm-Box "Update $AppName" $t) { Start-Process "$RepoUrl/releases/latest" }
+    } finally { Set-Busy $false '' }
+}
+
+function Invoke-DailyAppCheck {
+    # at most once a day, when the window opens
+    if (-not $AppExe) { return }
+    $s = Get-Settings
+    $today = (Get-Date).ToString('yyyy-MM-dd')
+    if ($s.LastAppCheck -eq $today) { return }
+    $s.LastAppCheck = $today
+    Save-Settings $s
+    Update-AppExe -Auto
+}
+
 function Show-SignInTips([switch]$AskToGo) {
     $t = "Signing in to Claude safely`n`n" +
         "- A black window opens, then your web browser. Check the address bar shows claude.ai or claude.com before you sign in.`n" +
@@ -818,6 +897,7 @@ function Invoke-Action($a) {
         'game-move' { Move-Game $a.Arg; Show-Games }
         'template-get' { Get-Template; Invoke-Checks }
         'template-update' { Update-Template; Invoke-Checks }
+        'app-update' { Update-AppExe; Invoke-Checks }
     }
 }
 
@@ -856,14 +936,16 @@ function Get-Settings {
     $parents = @()
     $games = @()
     $remote = $true
+    $lastCheck = ''
     if ($s) {
+        if ($s.LastAppCheck) { $lastCheck = "$($s.LastAppCheck)" }
         if ($s.Parents) { $parents = @($s.Parents | ForEach-Object { "$_" }) }
         if ($s.Games) {
             $games = @($s.Games | ForEach-Object { [pscustomobject]@{ Path = "$($_.Path)"; Remote = [bool]$_.Remote; Hidden = [bool]$_.Hidden } })
         }
         if ($null -ne $s.RemoteDefault) { $remote = [bool]$s.RemoteDefault }
     }
-    [pscustomobject]@{ Parents = $parents; Games = $games; RemoteDefault = $remote }
+    [pscustomobject]@{ Parents = $parents; Games = $games; RemoteDefault = $remote; LastAppCheck = $lastCheck }
 }
 
 function Save-Settings($s) {
@@ -872,6 +954,7 @@ function Save-Settings($s) {
         Parents = @($s.Parents)
         Games = @($s.Games | ForEach-Object { [ordered]@{ Path = $_.Path; Remote = $_.Remote; Hidden = $_.Hidden } })
         RemoteDefault = $s.RemoteDefault
+        LastAppCheck = "$($s.LastAppCheck)"
     }
     [IO.File]::WriteAllText($SettingsFile, ($o | ConvertTo-Json -Depth 5), (New-Object Text.UTF8Encoding($false)))
 }
@@ -1818,6 +1901,7 @@ function Show-Main {
         $any = @((Get-Settings).Games | Where-Object { -not $_.Hidden }).Count
         $need = @($script:Results | Where-Object { -not $_.Optional -and ($_.State -eq 'bad' -or $_.State -eq 'off') }).Count
         if ($any -gt 0 -and $need -eq 0) { $script:Tabs.SelectedIndex = 2 }
+        try { Invoke-DailyAppCheck } catch { Set-Busy $false '' }
     })
     $form.Add_FormClosing({
         param($s, $e)
