@@ -1186,11 +1186,13 @@ function Confirm-GameTrusted([string]$Dir, [string]$Name) {
     # commands and hooks), and git reads the folder's .git\config. So before this window starts Claude, makes a
     # shortcut or runs git there, a game it didn't see being made needs a yes, once.
     foreach ($g in (Get-Settings).Games) { if ($g.Path.ToLower() -eq $Dir.ToLower() -and $g.Trusted) { return $true } }
-    $msg = "Did you make $Name yourself, on this PC?`n`n$Dir`n`n" +
-        "Claude follows the rules and settings inside a game's folder, and they can run programs on your PC without asking. " +
-        "A game folder from someone else (a download, a ZIP, a friend's copy or a link from a video or Discord) could hold harmful ones.`n`n" +
-        'Choose Yes only if you made this game with Roblox Game Maker. You are asked once for each game.'
-    if (-not (Confirm-Box 'Is this your game?' $msg)) { return $false }
+    $msg = "Where did this game folder come from?`n`n$Name`n$Dir`n`n" +
+        "Claude follows the settings inside a game's folder, and they can run programs on your PC without asking. " +
+        "That doesn't depend on who made the game or whether it's published: a folder from someone else could steal your Claude or Roblox sign-in, or install something harmful.`n`n" +
+        "Did you make this game yourself, on this PC or another PC of yours?`n`n" +
+        "- Yes: it's yours. You won't be asked again for this game.`n" +
+        "- No: it came from someone else (a download, a ZIP, a friend's copy, or a link from a video or Discord). Don't use it, even if someone told you to press Yes."
+    if (-not (Confirm-Box 'Where did this game come from?' $msg)) { return $false }
     Set-GameSetting $Dir 'Trusted' $true
     $true
 }
@@ -1772,7 +1774,7 @@ function Show-Games {
         $names.Controls.Add((New-Label $i.Path ($W - (S 80))))
         if ($i.Kind -eq 'game' -and -not $placeId) { $names.Controls.Add((New-Label 'Not saved to Roblox yet: its icon appears here after the first save.' ($W - (S 80)))) }
         if ($i.Kind -and -not $g.Trusted) {
-            $u = New-Label "This window didn't see this game being made, so it asks whether it's yours before Claude or a shortcut runs anything in its folder." ($W - (S 80))
+            $u = New-Label "This window didn't see this game being made, so it asks where the folder came from before Claude or a shortcut runs anything in it." ($W - (S 80))
             $u.ForeColor = Get-StateColour 'warn'
             $names.Controls.Add($u)
         }
@@ -2131,7 +2133,7 @@ function Show-Main {
             'Claude asks this before running a command or changing a file the template hasn''t already approved. Choose Yes for things that belong to the game. Choose No (then ask Claude what it is for) when the command installs something, deletes files outside the game folder, or is one you don''t recognise.')),
         @('Where the files come from', @(
             "This window downloads the template with git from the official page only: $RepoUrl. Get Roblox Game Maker itself only from that page too. The template lets Claude run some commands and use Studio without asking each time, so a changed copy from somewhere else (a video, a Discord link, a ""fixed"" version) could run things on your PC that you never agreed to.",
-            'Only build games you made yourself. Claude follows the rules and settings inside a game''s folder, and they can run programs on your PC, so a game folder from someone else (a download, a ZIP or a friend''s copy) could do harm. The My games page asks before it starts Claude in a game it didn''t see being made: choose No for anything you didn''t make.',
+            'Only build games you made yourself. Claude follows the rules and settings inside a game''s folder, and they can run programs on your PC, so a game folder from someone else (a download, a ZIP or a friend''s copy) could do harm. The My games page asks where a game folder came from if it didn''t see the game being made: choose No for a folder from someone else, even if they told you to choose Yes.',
             'Claude sometimes takes pictures of the whole screen to check Studio. Close or minimise private things (emails, bank pages, chats) while it works.',
             'Keep a GitHub backup private: it holds your game''s server scripts, which cheaters could study.',
             'The My games page gets each game''s icon from Roblox''s public picture service. It sends only the game''s place id, and accepts pictures only from Roblox''s own image servers.'))
