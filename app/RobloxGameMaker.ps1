@@ -3,10 +3,10 @@
 # (app/Launcher.cs) that runs this script inside itself; app/build.ps1 builds it, and the GitHub Actions
 # workflow .github/workflows/release.yml builds it from this repo for every release.
 # Once the template is downloaded, the exe runs the copy of this script inside the template, so updating the
-# template (page 1, Check for updates) updates the app as well. Before that it runs the copy built into it.
-# The exe itself comes from the Releases page: once a day (and from its own Check for updates button) the window
-# compares the installed exe's version with the latest release and, if there is a newer one, offers to open that
-# page. Running the downloaded exe updates the installed copy (Invoke-Installer).
+# template updates the app as well. Before that it runs the copy built into it.
+# One Check for updates (page 1, on the Roblox Game Maker line; also once a day when the window opens) looks at
+# both: it updates the template with git, and if the Releases page has a newer exe it opens that page. Running
+# the downloaded exe updates the installed copy (Invoke-Installer). See Update-All.
 # The exe started from anywhere other than %LOCALAPPDATA%\Roblox Game Maker (usually Downloads) is only the
 # installer: it installs or updates the copy there, opens it and closes (Invoke-Installer).
 #
@@ -247,7 +247,9 @@ function Test-Template {
         if ($b.Count -gt 1) { $ver += " from $($b[1])" }
         $ver += '.'
     }
-    New-Row template 'Game template' ok "Official copy, with CLAUDE.md and the skills.$ver" @((Act 'Check for updates' 'template-update'))
+    $acts = @()
+    if (-not $AppExe) { $acts = @((Act 'Check for updates' 'update-all')) }
+    New-Row template 'Game template' ok "Official copy, with CLAUDE.md and the skills.$ver" $acts
 }
 
 function ConvertTo-AppVersion([string]$Text) {
@@ -270,7 +272,7 @@ function Test-App {
     if (-not $v) { $v = Get-ExeVersion $AppExe }
     $ver = ''
     if ($v) { $ver = "Version $(Format-AppVersion $v). " }
-    New-Row app $AppName ok "${ver}This window. Once a day it looks on GitHub for a newer version and asks before updating." @((Act 'Check for updates' 'app-update'))
+    New-Row app $AppName ok "${ver}This window. Check for updates looks for a newer version of this app and of the game template, and asks before updating. It also looks once a day." @((Act 'Check for updates' 'update-all'))
 }
 
 function Test-Claude {
@@ -820,32 +822,21 @@ function Get-Template {
     }
 }
 
-function Update-Template {
+function Get-TemplateUpdate {
+    # how far the template is behind the official page: State is none, behind, changed (files in it were edited, so
+    # it can't be updated) or offline, with Count changes. $null when there is no official git copy to update.
+    $r = Get-Result 'template'
+    if (-not $script:Template -or -not $r -or $r.State -ne 'ok') { return $null }
     $T = $script:Template
-    Set-Busy $true 'Checking for template updates...'
-    try {
-        $f = Invoke-Quiet git "-C `"$T`" fetch --quiet origin" 120
-        if (-not $f -or $f.Code -ne 0) { Show-Info "Couldn't reach GitHub to check for updates. Check the internet connection and try again."; return }
-        $n = Invoke-Quiet git "-C `"$T`" rev-list --count HEAD..@{u}"
-        $count = 0
-        if ($n -and $n.Code -eq 0) { [void][int]::TryParse($n.Out.Trim(), [ref]$count) }
-        if ($count -eq 0) { Show-Info 'The template is up to date.'; return }
-        $st = Invoke-Quiet git "-C `"$T`" status --porcelain"
-        if ($st -and $st.Out.Trim()) {
-            Show-Info "A newer template is on GitHub, but files in the template folder were changed, so it wasn't updated (that would overwrite them).`n`nFolder: $T"
-            return
-        }
-        if (-not (Confirm-Box 'Update the template' "A newer template is on GitHub ($count changes). Update it now?`n`nGames you already made don't change. New games use the new template.")) { return }
-        $p = Invoke-Quiet git "-C `"$T`" pull --ff-only --quiet" 180
-        if ($p -and $p.Code -eq 0) {
-            Read-Genres
-            Show-Info 'The template is updated. Close this window and open it again from the desktop shortcut, so this window updates too.'
-        } else {
-            $why = ''
-            if ($p) { $why = $p.Err.Trim() }
-            Show-Info "The update failed. $why"
-        }
-    } finally { Set-Busy $false '' }
+    $f = Invoke-Quiet git "-C `"$T`" fetch --quiet origin" 120
+    if (-not $f -or $f.Code -ne 0) { return [pscustomobject]@{ State = 'offline'; Count = 0 } }
+    $n = Invoke-Quiet git "-C `"$T`" rev-list --count HEAD..@{u}"
+    $count = 0
+    if ($n -and $n.Code -eq 0) { [void][int]::TryParse($n.Out.Trim(), [ref]$count) }
+    if ($count -eq 0) { return [pscustomobject]@{ State = 'none'; Count = 0 } }
+    $st = Invoke-Quiet git "-C `"$T`" status --porcelain"
+    if ($st -and $st.Out.Trim()) { return [pscustomobject]@{ State = 'changed'; Count = $count } }
+    [pscustomobject]@{ State = 'behind'; Count = $count }
 }
 
 function Get-LatestAppVersion {
@@ -856,46 +847,93 @@ function Get-LatestAppVersion {
     ConvertTo-AppVersion "$($j.tag_name)"
 }
 
-function Update-AppExe([switch]$Auto) {
-    # says when the Releases page has a newer exe than the installed one (the one the desktop shortcut opens) and
-    # opens that page. Running the downloaded exe updates the installed copy (Invoke-Installer).
-    # With -Auto (the daily check) it says nothing unless there is a newer version.
-    if (-not $AppExe) { return }
-    $have = Get-ExeVersion $InstalledExe
-    if (-not $have) { $have = Get-ExeVersion $AppExe }
-    Set-Busy $true 'Checking for a newer version of this app...'
+function Update-All([switch]$Auto) {
+    # One check for both parts of the app, with one question:
+    # - the game template (CLAUDE.md, the skills and this window's script) is updated straight away with git;
+    # - a newer exe on the Releases page opens that page. Running the downloaded exe updates the installed copy
+    #   (Invoke-Installer).
+    # With -Auto (the daily check) it says nothing unless something is new.
+    $script:TemplateUpdated = $false
+    Set-Busy $true 'Checking for updates...'
     try {
-        $new = Get-LatestAppVersion
-        if (-not $new) {
-            if (-not $Auto) { Show-Info "Couldn't reach GitHub to check for a newer version. Check the internet connection and try again." }
+        $tu = Get-TemplateUpdate
+        $have = $null
+        $new = $null
+        $appNew = $false
+        if ($AppExe) {
+            $have = Get-ExeVersion $InstalledExe
+            if (-not $have) { $have = Get-ExeVersion $AppExe }
+            $new = Get-LatestAppVersion
+            $appNew = $new -and (-not $have -or $new -gt $have)
+        }
+        $tplNew = $tu -and $tu.State -eq 'behind'
+        $offline = ($tu -and $tu.State -eq 'offline') -or ($AppExe -and -not $new)
+        $blocked = ''
+        if ($tu -and $tu.State -eq 'changed') {
+            $blocked = "A newer game template is on GitHub, but files in the template folder were changed, so it can't be updated (that would overwrite them).`nFolder: $($script:Template)"
+        }
+
+        if (-not $tplNew -and -not $appNew) {
+            if ($Auto) { return }
+            if ($blocked) { Show-Info $blocked; return }
+            if ($offline) { Show-Info "Couldn't reach GitHub to check for updates. Check the internet connection and try again."; return }
+            $t = 'Everything is up to date.'
+            if ($have) { $t += " $AppName is version $(Format-AppVersion $have)." }
+            Show-Info $t
             return
         }
-        if ($have -and $new -le $have) {
-            if (-not $Auto) { Show-Info "$AppName is up to date (version $(Format-AppVersion $have))." }
-            return
+
+        $t = "Updates are ready:`n"
+        $changes = "$($tu.Count) changes"
+        if ($tu -and $tu.Count -eq 1) { $changes = '1 change' }
+        if ($tplNew) { $t += "`n- The game template: $changes. Games you already made don't change; new games use the new template." }
+        if ($appNew) {
+            $from = ''
+            if ($have) { $from = " (you have $(Format-AppVersion $have))" }
+            $t += "`n- $AppName version $(Format-AppVersion $new)$from. This opens the official Releases page, where you download it."
         }
-        $from = ''
-        if ($have) { $from = " You have version $(Format-AppVersion $have)." }
-        $t = "Version $(Format-AppVersion $new) of $AppName is on the official Releases page.$from`n`n" +
-            "Open that page now? Then:`n" +
-            "1. Download RobloxGameMaker.exe.`n" +
-            "2. Close this window.`n" +
-            "3. Double-click the file you downloaded. If Windows shows 'Windows protected your PC', click More info, then Run anyway.`n" +
-            "4. Press Update.`n`n" +
-            "It replaces the old version and opens it. The desktop shortcut opens the new version from then on, so you can delete the downloaded file. Your games and settings stay as they are."
-        if (Confirm-Box "Update $AppName" $t) { Start-Process "$RepoUrl/releases/latest" }
+        if ($blocked) { $t += "`n`n$blocked" }
+        $t += "`n`nUpdate now?"
+        if (-not (Confirm-Box 'Updates' $t)) { return }
+
+        $done = @()
+        if ($tplNew) {
+            Set-Busy $true 'Updating the game template...'
+            $p = Invoke-Quiet git "-C `"$($script:Template)`" pull --ff-only --quiet" 180
+            if ($p -and $p.Code -eq 0) {
+                Read-Genres
+                $script:TemplateUpdated = $true
+                $done += 'The game template is updated.'
+            } else {
+                $why = ''
+                if ($p) { $why = $p.Err.Trim() }
+                $done += "The game template update failed. $why"
+            }
+        }
+        if ($appNew) {
+            Start-Process "$RepoUrl/releases/latest"
+            $done += "The Releases page is open. To finish updating ${AppName}:`n" +
+                "1. Download RobloxGameMaker.exe.`n" +
+                "2. Close this window.`n" +
+                "3. Double-click the file you downloaded. If Windows shows 'Windows protected your PC', click More info, then Run anyway.`n" +
+                "4. Press Update.`n`n" +
+                "It replaces the old version and opens it. Your games and settings stay as they are."
+        } elseif ($tplNew) {
+            $done += 'Close this window and open it again from the desktop shortcut, so this window updates too.'
+        }
+        Show-Info ($done -join "`n`n")
     } finally { Set-Busy $false '' }
 }
 
-function Invoke-DailyAppCheck {
+function Invoke-DailyUpdateCheck {
     # at most once a day, when the window opens
-    if (-not $AppExe) { return }
     $s = Get-Settings
     $today = (Get-Date).ToString('yyyy-MM-dd')
     if ($s.LastAppCheck -eq $today) { return }
     $s.LastAppCheck = $today
     Save-Settings $s
-    Update-AppExe -Auto
+    Update-All -Auto
+    if ($script:TemplateUpdated) { Invoke-Checks }
 }
 
 function Show-SignInTips([switch]$AskToGo) {
@@ -1011,8 +1049,7 @@ function Invoke-Action($a) {
         'games-refresh' { $script:IconsFresh = $true; try { Show-Games } finally { $script:IconsFresh = $false } }
         'game-move' { Move-Game $a.Arg; Show-Games }
         'template-get' { Get-Template; Invoke-Checks }
-        'template-update' { Update-Template; Invoke-Checks }
-        'app-update' { Update-AppExe; Invoke-Checks }
+        'update-all' { Update-All; Invoke-Checks }
     }
 }
 
@@ -2011,7 +2048,7 @@ function Show-Main {
         $any = @((Get-Settings).Games | Where-Object { -not $_.Hidden }).Count
         $need = @($script:Results | Where-Object { -not $_.Optional -and ($_.State -eq 'bad' -or $_.State -eq 'off') }).Count
         if ($any -gt 0 -and $need -eq 0) { $script:Tabs.SelectedIndex = 2 }
-        try { Invoke-DailyAppCheck } catch { Set-Busy $false '' }
+        try { Invoke-DailyUpdateCheck } catch { Set-Busy $false '' }
     })
     $form.Add_FormClosing({
         param($s, $e)
