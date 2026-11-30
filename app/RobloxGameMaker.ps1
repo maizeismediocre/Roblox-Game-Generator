@@ -7,6 +7,8 @@
 # The exe itself comes from the Releases page: once a day (and from its own Check for updates button) the window
 # compares the installed exe's version with the latest release and, if there is a newer one, offers to open that
 # page. Running the downloaded exe once replaces the installed copy (Install-AppExe).
+# Once the template is downloaded, an exe started from anywhere other than %LOCALAPPDATA%\Roblox Game Maker only
+# installs: it copies itself there if it is newer, opens that copy and closes (Start-InstalledApp).
 #
 #   Page 1 checks this PC: Git, the game template, Claude Code and its sign-in, Python, Roblox Studio and its
 #          MCP server, and the optional extras. Anything missing gets a button. Every install asks first and runs
@@ -651,6 +653,28 @@ function Install-AppExe {
     } catch { return (Test-Path -LiteralPath $InstalledExe) }
 }
 
+function Start-InstalledApp {
+    # Started from anywhere else (Downloads), the exe only installs: Install-AppExe has copied it if it was newer,
+    # then this starts the installed copy and this one closes. So whichever file is double-clicked, the copy the
+    # desktop shortcut opens is the one that runs, and the update check reads the version that is in use.
+    # $true when the installed copy was started.
+    if (-not $AppExe -or -not (Test-Path -LiteralPath $InstalledExe)) { return $false }
+    if (Test-Inside $AppExe $InstalledExe) { return $false }
+    $mv = Get-ExeVersion $AppExe
+    $iv = Get-ExeVersion $InstalledExe
+    # a newer copy that couldn't be installed keeps running from here, rather than handing over to an older one
+    if (-not $iv -or ($mv -and $iv -lt $mv)) { return $false }
+    # let go of the one-window lock first, or the installed copy would think a window is already open
+    $script:OneWindow.ReleaseMutex()
+    try {
+        Start-Process -FilePath $InstalledExe -WorkingDirectory $AppHome
+        return $true
+    } catch {
+        try { [void]$script:OneWindow.WaitOne(0) } catch {}
+        return $false
+    }
+}
+
 function New-AppShortcut {
     $file = Join-Path ([Environment]::GetFolderPath('Desktop')) "$AppName.lnk"
     $sh = New-Object -ComObject WScript.Shell
@@ -767,7 +791,7 @@ function Update-AppExe([switch]$Auto) {
             "1. Download RobloxGameMaker.exe.`n" +
             "2. Close this window.`n" +
             "3. Double-click the file you downloaded. If Windows shows 'Windows protected your PC', click More info, then Run anyway.`n`n" +
-            "It replaces the old version, and the desktop shortcut opens the new one from then on. You can then delete the downloaded file. Your games and settings stay as they are."
+            "It replaces the old version and opens it. From then on the desktop shortcut opens the new version, so you can delete the downloaded file. Your games and settings stay as they are."
         if (Confirm-Box "Update $AppName" $t) { Start-Process "$RepoUrl/releases/latest" }
     } finally { Set-Busy $false '' }
 }
@@ -1949,6 +1973,8 @@ if (-not $mine) {
 Read-Genres
 # a newer exe run from Downloads updates the installed copy the desktop shortcut opens
 if ($script:Template -and $AppExe) { [void](Install-AppExe) }
+# ...and then opens it instead of running from Downloads
+if (Start-InstalledApp) { return }
 try { Show-Main }
 catch {
     $con = [RGT.Native]::GetConsoleWindow()
