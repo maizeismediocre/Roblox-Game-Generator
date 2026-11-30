@@ -1,10 +1,10 @@
 # Roblox game template (for Claude Code + Roblox Studio)
 
-> **Disclaimer:** this guide is written for the **Claude Code terminal app (CLI)**, run from PowerShell. Using the Claude desktop app instead may not allow certain features this template relies on, such as the shortcut on your Windows desktop that starts Claude with a named Remote Control session and type the first message for you, and some typed commands. The normal chat in the Claude app can't build the game at all (it can't run the scripts, saves or git).
+> **Disclaimer:** this guide is written for the **Claude Code terminal app (CLI)**, which Roblox Game Maker installs and starts for you. Using the Claude desktop app instead may not allow certain features this template relies on, such as the shortcut on your Windows desktop that starts Claude with a named Remote Control session and type the first message for you, and some typed commands. The normal chat in the Claude app can't build the game at all (it can't run the scripts, saves or git).
 
 A starter kit for making a Roblox game with Claude Code doing the building through the Roblox Studio MCP. Claude asks what genre you want (or rolls a random one you can reroll), invents an original game idea, writes a full step-by-step build plan for it, and then builds and tests the game in Studio task by task. It works on its own for hours at a time and stops for you at a few points: an early "is it fun?" check, a sign-off before the store pictures, publishing, and a look at the first week's player numbers. Games that depend on how the controls feel (racing, parkour, sports) get short controls checks too.
 
-You don't need to know how to code. You do need a Windows PC, a Roblox account and a paid Claude plan, and about 30 minutes for the one-time setup below. Do the steps **in order**: some of them need the one before.
+You don't need to know how to code. You do need a Windows PC, a Roblox account and a paid Claude plan, and about 30 minutes for the one-time setup below. **Roblox Game Maker**, a small setup window, does most of it for you: it checks what your PC has, installs what's missing (asking first), downloads the template, helps you sign in to Claude safely, and starts a new game.
 
 ## Everything you need (with links)
 | What | Needed? | Link |
@@ -12,12 +12,13 @@ You don't need to know how to code. You do need a Windows PC, a Roblox account a
 | Roblox account | Yes | https://www.roblox.com/account/signupredir |
 | Roblox Studio | Yes | https://create.roblox.com/docs/studio/setup |
 | Claude Pro or Max plan (the free plan doesn't include Claude Code) | Yes | https://claude.com/pricing |
-| Git for Windows | Yes | https://git-scm.com/downloads/win |
-| Claude Code | Yes | https://code.claude.com/docs/en/setup |
-| This template | Yes | https://github.com/maizeismediocre/Roblox-Game-Generator |
+| Roblox Game Maker (the setup window; it downloads the template, with Claude's rules and skills) | Yes | https://github.com/maizeismediocre/Roblox-Game-Generator/releases/latest |
+| Git for Windows (the window can install it) | Yes | https://git-scm.com/downloads/win |
+| Claude Code (the window can install it) | Yes | https://code.claude.com/docs/en/setup |
+| The template (the window downloads it) | Yes | https://github.com/maizeismediocre/Roblox-Game-Generator |
 | Studio's MCP server (a setting in Studio, nothing to download) | Yes | https://create.roblox.com/docs/studio/mcp |
 | winget (Windows' app installer, used by the commands below; already on Windows 10/11) | Optional | https://learn.microsoft.com/en-us/windows/package-manager/winget/ |
-| Python 3.14 or newer (runs the save tools and the picture tools) | Yes | https://www.python.org/downloads/windows/ |
+| Python 3.14 or newer (runs the save tools and the picture tools; the window can install it) | Yes | https://www.python.org/downloads/windows/ |
 | Pillow and NumPy (Python add-ons for the picture tools) | Optional | https://pypi.org/project/pillow/ and https://pypi.org/project/numpy/ |
 | GitHub account (online backup) | Optional (recommended for an online backup) | https://github.com/signup |
 | GitHub CLI (lets Claude make the private backup repo) | Optional | https://cli.github.com/ |
@@ -26,7 +27,26 @@ You don't need to know how to code. You do need a Windows PC, a Roblox account a
 
 ## Part 1 — One-time setup (do this once per PC)
 
-### How to use PowerShell (you'll need it a few times)
+### The quick way: Roblox Game Maker
+1. **Roblox Studio:** if it isn't installed yet, install it from https://create.roblox.com/docs/studio/setup and sign in with your Roblox account (no account yet? make one at https://www.roblox.com/account/signupredir). The window can't install Studio for you.
+2. **Download Roblox Game Maker:** go to https://github.com/maizeismediocre/Roblox-Game-Generator/releases/latest and click **Roblox Game Maker.exe** under **Assets**. Only download it from this page. The template lets Claude run some commands and use Studio without asking you each time, so a changed copy from somewhere else (a video, a Discord link, a "fixed" version) could run things on your PC that you never agreed to. You don't download the template itself: the window does that.
+3. **Open it:** double-click `Roblox Game Maker.exe` in your **Downloads** folder. Windows shows **"Windows protected your PC"**, because the app isn't signed with a paid-for certificate: click **More info**, then **Run anyway**. (If your browser asks whether to keep the file, choose **Keep**.)
+
+   Only do this for the file from the page above. GitHub builds the exe from this repo's code, and the app itself is `app/RobloxGameMaker.ps1`, which you can read. The release page explains how to check the download's checksum. Only one Roblox Game Maker window opens at a time; you make every game from it, one after another.
+4. **Page 1, "Check this PC":** work from the top down. Green ticks are ready. Everything else has a button next to it:
+   - **Install** (Git, Claude Code, Python, the optional extras): the window says what it installs and where from, then opens a separate window so you can watch. Windows may ask for permission: say **Yes**. When that window says it has finished, press a key to close it and the list updates.
+   - **Download** (the game template): downloads the template, with Claude's rules (`CLAUDE.md`), its skills and the build plan templates, from the official GitHub page into `%LOCALAPPDATA%\Roblox Game Maker\template`. You never need to open that folder. It also keeps a copy of the app next to the template and puts a **Roblox Game Maker** shortcut on your desktop. Use that shortcut from now on; you can delete the file in Downloads. When you update the template (**Check for updates**), the app updates with it.
+   - **Sign in** (Claude): read the safety tips it shows, then your browser opens Claude's sign-in page. Choose your Claude account with the Pro or Max plan. The window never sees your password or sign-in codes. It only asks Claude Code whether you're signed in, which account and which plan.
+   - **Show me how** (Studio's MCP server): the steps for turning on the setting inside Studio (also in step 4 below).
+5. When the top items are green, page 1 says **All set**. Optional items (Pillow and NumPy, GitHub backup) can be left for later.
+6. Have a look at page 3, **Staying safe**: signing in, API keys, Remote Control and the "Do you want to proceed?" question.
+
+If a step in the window doesn't work, do that step by hand below, then press **Check again**.
+
+### Doing it by hand
+The window runs these same steps. You only need this part if one of them didn't work in the window.
+
+#### How to use PowerShell
 PowerShell is a window where you type commands instead of clicking. You only need it for a few copy-and-paste steps.
 - **Open it:** press the **Start** button (or the Windows key), type **PowerShell**, and click **Windows PowerShell**. A dark window opens with a line like `PS C:\Users\YourName>`. That line is the *prompt*: whatever you type appears after it.
 - **Paste a command:** copy the command from this page, click inside the PowerShell window, then press **Ctrl+V** (or right-click) and press **Enter**.
@@ -79,12 +99,13 @@ Useful to know: you **start** Claude by typing `claude` in PowerShell, and **clo
 Roblox sometimes moves menus. If yours look different, follow the current steps in Roblox's guide (link above). You only do this once: after this, the template's `.mcp.json` file connects Claude to Studio by itself every time you start Claude in a game folder. Once your game has been saved to Roblox, Claude opens it in Studio itself if Studio isn't open.
 
 ### 5. Download this template
-1. Go to https://github.com/maizeismediocre/Roblox-Game-Generator, click the green **Code** button, then **Download ZIP**. Only use a copy from this link. The template's settings let Claude use Studio without asking first, so a changed copy from somewhere else (a video, a Discord link, a "fixed" version) could run things on your PC that you never agreed to.
-2. Open your **Downloads** folder, right-click the ZIP file, choose **Extract All...** and pick a place you'll find again, e.g. your **Documents** folder.
-3. Open the extracted folder. You may need to go one folder deeper: the right folder is the one that contains `README.md`, `SETUP.md` and `CLAUDE.md`. This is the **template folder**; remember where it is.
-   (If you know git: `git clone https://github.com/maizeismediocre/Roblox-Game-Generator.git` does the same.)
+Roblox Game Maker does this with its **Download** button. By hand, after installing Git, paste this into PowerShell:
+```
+git clone https://github.com/maizeismediocre/Roblox-Game-Generator.git "$env:LOCALAPPDATA\Roblox Game Maker\template"
+```
+Only use a copy from this link. The template's settings let Claude use Studio without asking first, so a changed copy from somewhere else (a video, a Discord link, a "fixed" version) could run things on your PC that you never agreed to. A copy made with git can be checked and updated by the window. A ZIP download (green **Code** button, **Download ZIP**, then **Extract All...**) also works, but the window can't check where it came from or update it. To use a ZIP copy, open the extracted folder (the one with `README.md`, `SETUP.md` and `CLAUDE.md` in it) in PowerShell and run `powershell -NoProfile -ExecutionPolicy Bypass -STA -File app\RobloxGameMaker.ps1`: the window then uses that folder as the template.
 
-This folder stays as your master copy. Each new game is made as a copy of it in a separate folder, so you can reuse the template for as many games as you like.
+This folder is the **template folder** and stays as your master copy. Each new game is made as a copy of it in a separate folder, so you can reuse the template for as many games as you like.
 
 ### 6. Python (Claude uses it every time it saves your game)
 Claude's save tools and picture tools are small Python programs, so Python must be installed. It has to be version 3.14 or newer: Roblox Studio packs its files in a way that older versions can't read.
@@ -114,23 +135,27 @@ Already have an older Python? Install 3.14 as well; the old one can stay. `py` u
 ## Part 2 — Start a new game (every time you want a new game)
 
 1. Open **Roblox Studio** with a new place: **File > New > Baseplate**. Leave it open. (Always open Studio *before* starting Claude, so Claude can connect to it.)
-2. Open the template folder in PowerShell: in File Explorer, open the **template folder** (the one with `README.md` and `SETUP.md` in it, from Part 1 step 5), click the address bar, type `powershell` and press Enter. The prompt should end with the template folder's name.
-3. Type `claude` and press Enter. The first time in this folder, Claude may ask:
-   - **Do you trust the files in this folder?** Choose **Yes** (only for a template you downloaded from the link in Part 1, step 5).
+2. Double-click the **Roblox Game Maker** shortcut on your desktop. Page 1 checks your PC again; if anything turned red since last time, sort it out first.
+3. Go to page 2, **Start a new game**, and choose:
+   - **Genre:** pick one from the list, press **Pick a random one** (press it again to reroll), or choose **My own idea** and type it (any genre or mix works, e.g. "cosy fishing + farming"). The template has a short profile for each genre on the list (what its main loop is and what it must have), and Claude builds the plan from it: a racing game gets real races and controls checks where you try the handling, a hide and seek game gets computer players so it can be played alone, and an obby gets stages and checkpoints with rewards in place of a shop.
+   - **Folder:** where your games go (e.g. Documents\Roblox Games). Each game gets its own folder inside it, named after the game. The template stays untouched, so you can reuse it for the next game.
+   - **GitHub backup:** only available if you set up the GitHub extra on page 1.
+   - **Shortcut and Remote Control:** see below.
+4. Press **Start making my game**. A Claude window opens in the template folder. The first time, Claude may ask:
+   - **Do you trust the files in this folder?** Choose **Yes** (only for a template the window downloaded, or one from the link in Part 1, step 5).
    - **Allow the Roblox_Studio MCP server?** Choose **Yes**. Don't pick "use this and all future MCP servers": that would also allow any server added to the folder later without asking you.
-4. Type `read SETUP.md` and press Enter.
+
+   Claude already has your choices from the window, so it doesn't ask them again.
+   (By hand, without the window: open the template folder in PowerShell, type `claude`, press Enter, then type `read SETUP.md` and press Enter. Claude then asks the questions from step 3 itself.)
 5. Answer Claude's questions. They appear as a list of choices: use the **arrow keys** and **Enter** to pick one, or choose **Other** / just type to write your own answer.
 
    Claude will also sometimes ask **"Do you want to proceed?"** before running a command or changing a file. The template already approves its own everyday commands (saving, git, its picture and save tools), so this mostly comes up for something new. Pick **Yes**, or **Yes, and don't ask again** for that kind of command, so it asks less often. Pick plain **Yes** (or **No**, then ask Claude what it's for) when the command installs something, deletes files outside the game folder, or is one you don't recognise. "Don't ask again" stays on for that whole kind of command in future sessions too.
-   - **Genre:** pick **Random** (reroll as often as you like), choose from the list, or type your own idea. Any genre works. The template has a short profile for each genre on the list (what its main loop is and what it must have), and Claude builds the plan from it: a racing game gets real races and controls checks where you try the handling, a hide and seek game gets computer players so it can be played alone, and an obby gets stages and checkpoints with rewards in place of a shop.
-   - **Game idea:** Claude shows a short pitch card. Say yes, ask for a new idea, change the genre, or type what you'd like changed.
-   - **Folder:** where to make the game (e.g. Documents\Roblox Games\YourGame). This template stays untouched, so you can reuse it for the next game.
-   - **GitHub:** only asked if you did the GitHub extra above.
-   - **Shortcut:** Claude offers to put a **<Game> - Keep Building** shortcut on your Windows desktop. It opens Claude in the game folder and carries on with the next task (it types "read instructions.md and continue" for you). Want to ask Claude something or request a change instead? Press **Esc** once it starts and type your message.
-   - **Remote Control:** if you said yes to the shortcut, Claude also asks whether it should turn on Remote Control (the same as typing `/rc` in Claude). It lets you watch and control your Claude session from the Claude app on your phone, or from https://claude.ai/code on another computer. This is useful because building takes hours, and Claude often stops to ask a question or "Do you want to proceed?". With Remote Control you can answer from your phone instead of the build sitting and waiting until you're back at your PC. To use it, sign in to the Claude app with the same account and open the session named after your game. To get a phone notification when Claude needs an answer, type `/config` in Claude and turn on **Push when actions required**. Your PC must stay on with the Claude window open, because the work still happens there. Anyone signed in to your Claude account can control the session, so for extra safety turn on **Require trusted devices** in your Claude account settings. Said no? You can still turn it on for one session by typing `/rc` in Claude.
-6. When setup says it's done, close that PowerShell window (it's still in the template folder, not your game's folder).
+   - **Game idea:** Claude shows a short pitch card. Say yes, ask for a new idea, change the genre, or type what you'd like changed. Then it asks about the game's name.
+   - **Shortcut** (chosen in the window, or asked here without it): a **<Game> - Keep Building** shortcut on your Windows desktop. It opens Claude in the game folder and carries on with the next task (it types "read instructions.md and continue" for you). Want to ask Claude something or request a change instead? Press **Esc** once it starts and type your message.
+   - **Remote Control** (chosen in the window, or asked here without it): turns on Remote Control in that shortcut (the same as typing `/rc` in Claude). It lets you watch and control your Claude session from the Claude app on your phone, or from https://claude.ai/code on another computer. This is useful because building takes hours, and Claude often stops to ask a question or "Do you want to proceed?". With Remote Control you can answer from your phone instead of the build sitting and waiting until you're back at your PC. To use it, sign in to the Claude app with the same account and open the session named after your game. To get a phone notification when Claude needs an answer, type `/config` in Claude and turn on **Push when actions required**. Your PC must stay on with the Claude window open, because the work still happens there. Anyone signed in to your Claude account can control the session, so for extra safety turn on **Require trusted devices** in your Claude account settings. Said no? You can still turn it on for one session by typing `/rc` in Claude.
+6. When setup says it's done, close that Claude window (it's still in the template folder, not your game's folder).
 7. Double-click **<Game> - Keep Building** on your desktop. Claude starts **Build Phase 1**.
-   No shortcut? Open your new **game folder** (the one you chose in step 5, not the template) in PowerShell the same way as step 2, type `claude`, press Enter, then type `read instructions.md and continue` and press Enter.
+   No shortcut? Open your new **game folder** (the one inside the folder you chose in step 3, not the template) in PowerShell (see "How to use PowerShell" in Part 1), type `claude`, press Enter, then type `read instructions.md and continue` and press Enter.
 
 ### The first session
 - Claude asks you to help with the first **Save to Roblox** (it creates the game on your Roblox account): check the owner and click **Create**.
@@ -171,7 +196,11 @@ Claude Pro/Max plans have usage limits. If Claude says you've hit your limit, it
 | PowerShell opened in the wrong folder | Close it and open the right folder in File Explorer first, then type `powershell` in its address bar. Setup must start in the template folder; game sessions must start in the game folder. |
 | Player data doesn't save in tests | The game must be saved to Roblox once, and **Enable Studio Access to API Services** must be on (Game Settings > Security). |
 | Claude stopped halfway | Start it again with the **Keep Building** shortcut. It reads the last "HANDOFF" note in git and carries on. |
-| Setup was interrupted | Delete the half-made game folder and run `read SETUP.md` in the template again. |
+| Setup was interrupted | Delete the half-made game folder, then press **Start making my game** in Roblox Game Maker again (or run `read SETUP.md` in the template). |
+| Windows warns you when you open Roblox Game Maker | Windows does this for programs downloaded from the internet that aren't signed with a paid-for certificate. If you downloaded it from the official Releases page, click **More info** > **Run anyway**. Your antivirus may also ask about it the first time. The desktop shortcut the window makes doesn't warn again. |
+| Roblox Game Maker still shows something as missing after installing it | Press **Check again**. If it is still missing, close the window and open it again from the shortcut, or restart the PC: a few installers only finish after that. |
+| Roblox Game Maker says the template comes from somewhere else, or was downloaded as a ZIP | Press **Download official copy**. It downloads the template from the official page with git, so the window can check and update it. |
+| Roblox Game Maker shows a warning under **Sign-in safety** | An API key, or a setting that sends Claude's traffic to another server, is set on this PC. Unless you or your work set it up on purpose, press **Remove** (or **How to remove**), then start Claude again. |
 | You want the shortcut again | Open the game folder in PowerShell and run `powershell -ExecutionPolicy Bypass -File tools\make-shortcuts.ps1 -ProjectDir "<game folder>" -Name "<Game Name>"`, replacing `<game folder>` with the folder's full path (copy it from File Explorer's address bar) and `<Game Name>` with your game's name. Add `-NoRemoteControl` at the end if you don't want Remote Control. Or just ask Claude to remake it. |
 
 ---
@@ -179,6 +208,8 @@ Claude Pro/Max plans have usage limits. If Claude says you've hit your limit, it
 ## What's inside
 | Path | What it is |
 |------|------------|
+| `app/` | Roblox Game Maker, the setup window: `RobloxGameMaker.ps1` is the app (checks the PC, installs what's missing after asking, downloads and updates the template, helps with signing in, starts Claude on `SETUP.md` with your choices). `Launcher.cs` is the small exe that runs it, `build.ps1` builds the exe into `build/`, and `RELEASE_NOTES.md` goes on each release. Not copied into game folders |
+| `.github/workflows/release.yml` | Builds `Roblox Game Maker.exe` and publishes it on the Releases page when a version tag (e.g. `v1.0.0`) is pushed |
 | `SETUP.md` | The first-run setup Claude follows (deleted from the game copy when done) |
 | `setup/` | Genre list, the genre guide (`genre_guide.md`: one profile per genre, with `check_genres.py` to check the two files agree), the task-file and instructions templates, the placeholder filler |
 | `CLAUDE.md` | The rules Claude follows in every session |

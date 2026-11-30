@@ -1,0 +1,38 @@
+# Builds "Roblox Game Maker.exe" from this repo and publishes it on the Releases page.
+# To make a release:  git tag v1.0.0  then  git push origin v1.0.0
+# Anyone can check that a release's exe was built from the tagged code: the build log is public, and
+# SHA256SUMS.txt holds the exe's checksum.
+name: Release
+
+on:
+  push:
+    tags: ['v*']
+
+permissions:
+  contents: write   # needed to create the release, nothing else
+
+jobs:
+  release:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Build Roblox Game Maker.exe
+        shell: powershell
+        env:
+          TAG: ${{ github.ref_name }}
+        run: powershell -NoProfile -ExecutionPolicy Bypass -File app\build.ps1 -Version $env:TAG
+
+      - name: Check the exe starts and its checks run
+        shell: powershell
+        run: |
+          $p = Start-Process -FilePath 'build\Roblox Game Maker.exe' -ArgumentList '--selftest', 'build\selftest.txt' -Wait -PassThru
+          Get-Content build\selftest.txt
+          if ($p.ExitCode -ne 0 -or -not (Select-String -Path build\selftest.txt -Pattern '^\[\w+\] Git:' -Quiet)) { throw 'The self-test failed.' }
+
+      - name: Publish the release
+        shell: powershell
+        env:
+          TAG: ${{ github.ref_name }}
+          GH_TOKEN: ${{ github.token }}
+        run: gh release create $env:TAG 'build\Roblox Game Maker.exe' 'build\SHA256SUMS.txt' --title "Roblox Game Maker $env:TAG" --notes-file app\RELEASE_NOTES.md --generate-notes

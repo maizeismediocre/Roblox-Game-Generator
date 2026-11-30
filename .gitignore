@@ -3,3 +3,7 @@ __pycache__/
 # personal Claude permissions ("don't ask again" choices) and any secrets never go in git
 .claude/settings.local.json
 .env
+# Claude Code's sign-in file lives in your Windows user folder (.claude); it must never be copied into a game
+.credentials.json
+# the app build output (app/build.ps1); releases carry the exe, git doesn't
+build/
