@@ -56,6 +56,10 @@
       "mcp__Roblox_Studio__open_cloud_invoke"
     ],
     "deny": [
+      "Bash(git diff *--output*)",
+      "Bash(git log *--output*)",
+      "PowerShell(git diff *--output*)",
+      "PowerShell(git log *--output*)",
       "Bash(git push --force*)",
       "Bash(git push -f*)",
       "Bash(git push * --force*)",

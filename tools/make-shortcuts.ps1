@@ -26,8 +26,9 @@ $file = Join-Path $OutDir "$safe - Keep Building.lnk"
 $shell = New-Object -ComObject WScript.Shell
 $lnk = $shell.CreateShortcut($file)
 $lnk.TargetPath = $cmd
-# cmd /k "..." strips the outer quotes, so the inner quotes stay as they are
-$lnk.Arguments = "/k `"title Claude - $safe && cd /d `"$ProjectDir`" && claude$rc `"read instructions.md and continue`"`""
+# cmd /s /k "..." strips the outer quotes, so the inner quotes stay as they are. Claude by its full path: cmd looks in
+# the current folder (the game folder) before PATH, so a bare "claude" could run a file from there.
+$lnk.Arguments = "/s /k `"title Claude - $safe && cd /d `"$ProjectDir`" && `"$claude`"$rc `"read instructions.md and continue`"`""
 $lnk.WorkingDirectory = $ProjectDir
 $lnk.IconLocation = "$claude,0"
 $lnk.Description = "Claude Code for $safe (continues the next task)"

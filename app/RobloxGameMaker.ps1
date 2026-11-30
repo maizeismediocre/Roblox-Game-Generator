@@ -16,6 +16,8 @@
 #   Page 2 starts Claude in the template with your choices for SETUP.md (genre, folder, GitHub, shortcut).
 #   Page 3, My games, lists the games made from the template: Keep building, what's next, and whether a game is
 #          waiting for you (a HUMAN CHECK). Its list is kept in %LOCALAPPDATA%\Roblox Game Maker\settings.json.
+#          A game this window didn't see being made is asked about once before Claude, a shortcut or git runs in
+#          its folder (Confirm-GameTrusted), since a folder from someone else can run programs.
 #   Page 4 is about staying safe (signing in, keys, Remote Control).
 #
 # The template (CLAUDE.md, the skills, SETUP.md and the build plan templates) is downloaded with git from the
@@ -1042,10 +1044,10 @@ function Invoke-Action($a) {
                 "- In Claude's settings file: open the .claude folder in your Windows user folder, open settings.json in Notepad and delete that line (or the apiKeyHelper line).`n" +
                 "- In the window that opened this one: close this window and open it again with the desktop shortcut.`n`nThen press Check again.") 'Removing a setting'
         }
-        'game-build' { Start-Building $a.Arg }
+        'game-build' { Start-Building $a.Arg; Show-Games }
         'game-folder' { Start-Process -FilePath (Join-Path $env:WINDIR 'explorer.exe') -ArgumentList "`"$($a.Arg)`"" }
         'game-github' { Start-Process $a.Arg }
-        'game-shortcut' { New-GameShortcut $a.Arg }
+        'game-shortcut' { New-GameShortcut $a.Arg; Show-Games }
         'game-remove' {
             if (Confirm-Box 'Remove from the list' "Remove this game from the list?`n`n$($a.Arg)`n`nIts folder and files stay exactly as they are. You can add it back with Add a game folder.") {
                 Set-GameSetting $a.Arg 'Hidden' $true
@@ -1084,7 +1086,7 @@ function Invoke-Checks {
 
 # ---------------------------------------------------------------- my games
 
-# The app's own list of games and choices. Only folder paths and yes/no choices: nothing secret.
+# The app's own list of games and choices. Only folder paths, yes/no choices and times: nothing secret.
 $SettingsFile = Join-Path $AppHome 'settings.json'
 $script:Launched = @{}   # game folder -> the Claude window this app opened for it
 $script:IconsFresh = $false   # Refresh downloads the games' icons again
@@ -1094,24 +1096,28 @@ function Get-Settings {
     if (Test-Path -LiteralPath $SettingsFile) { try { $s = [IO.File]::ReadAllText($SettingsFile) | ConvertFrom-Json } catch {} }
     $parents = @()
     $games = @()
-    $remote = $true
+    $pending = @()
+    $remote = $false
     $lastCheck = ''
     if ($s) {
         if ($s.LastAppCheck) { $lastCheck = "$($s.LastAppCheck)" }
         if ($s.Parents) { $parents = @($s.Parents | ForEach-Object { "$_" }) }
         if ($s.Games) {
-            $games = @($s.Games | ForEach-Object { [pscustomobject]@{ Path = "$($_.Path)"; Remote = [bool]$_.Remote; Hidden = [bool]$_.Hidden } })
+            $games = @($s.Games | ForEach-Object {
+                [pscustomobject]@{ Path = "$($_.Path)"; Remote = [bool]$_.Remote; Hidden = [bool]$_.Hidden; Trusted = [bool]$_.Trusted } })
         }
+        if ($s.Pending) { $pending = @($s.Pending | ForEach-Object { [pscustomobject]@{ Parent = "$($_.Parent)"; Started = "$($_.Started)" } }) }
         if ($null -ne $s.RemoteDefault) { $remote = [bool]$s.RemoteDefault }
     }
-    [pscustomobject]@{ Parents = $parents; Games = $games; RemoteDefault = $remote; LastAppCheck = $lastCheck }
+    [pscustomobject]@{ Parents = $parents; Games = $games; Pending = $pending; RemoteDefault = $remote; LastAppCheck = $lastCheck }
 }
 
 function Save-Settings($s) {
     New-Item -ItemType Directory -Force -Path $AppHome | Out-Null
     $o = [ordered]@{
         Parents = @($s.Parents)
-        Games = @($s.Games | ForEach-Object { [ordered]@{ Path = $_.Path; Remote = $_.Remote; Hidden = $_.Hidden } })
+        Games = @($s.Games | ForEach-Object { [ordered]@{ Path = $_.Path; Remote = $_.Remote; Hidden = $_.Hidden; Trusted = [bool]$_.Trusted } })
+        Pending = @($s.Pending | ForEach-Object { [ordered]@{ Parent = $_.Parent; Started = $_.Started } })
         RemoteDefault = $s.RemoteDefault
         LastAppCheck = "$($s.LastAppCheck)"
     }
@@ -1129,19 +1135,43 @@ function Get-GameKind([string]$Dir) {
     $null
 }
 
+function ConvertFrom-Stamp([string]$Text) {
+    # a time saved with ToString('o'), as UTC; $null if it can't be read
+    $t = [datetime]::MinValue
+    if ([datetime]::TryParse($Text, [Globalization.CultureInfo]::InvariantCulture, [Globalization.DateTimeStyles]::RoundtripKind, [ref]$t)) { return $t.ToUniversalTime() }
+    $null
+}
+
 function Find-Games {
-    # adds any new game folders found in the games folders; games removed from the list stay removed
+    # Adds any new game folders found in the games folders; games removed from the list stay removed.
+    # A game is Trusted only if this window started its setup (a Pending entry for its games folder from before the
+    # folder was made). Any other folder could have come from someone else, so Confirm-GameTrusted asks first.
     $s = Get-Settings
     $known = @{}
     foreach ($g in $s.Games) { $known[$g.Path.TrimEnd('\').ToLower()] = $g }
-    $parents = @($s.Parents) + @(Join-Path ([Environment]::GetFolderPath('MyDocuments')) 'Roblox Games')
     $changed = $false
+    # setups started more than 2 days ago have finished or stopped
+    $fresh = @($s.Pending | Where-Object { $t = ConvertFrom-Stamp $_.Started; $t -and ([datetime]::UtcNow - $t).TotalDays -lt 2 })
+    if ($fresh.Count -ne @($s.Pending).Count) { $s.Pending = $fresh; $changed = $true }
+    $parents = @($s.Parents) + @(Join-Path ([Environment]::GetFolderPath('MyDocuments')) 'Roblox Games')
     foreach ($p in ($parents | Select-Object -Unique)) {
         if (-not $p -or -not (Test-Path -LiteralPath $p -PathType Container)) { continue }
-        foreach ($d in @(Get-ChildItem -LiteralPath $p -Directory -ErrorAction SilentlyContinue)) {
+        # oldest first, so a setup's game is matched before any folder that turns up after it
+        foreach ($d in @(Get-ChildItem -LiteralPath $p -Directory -ErrorAction SilentlyContinue | Sort-Object CreationTimeUtc)) {
             $key = $d.FullName.TrimEnd('\').ToLower()
             if ($known.ContainsKey($key) -or -not (Get-GameKind $d.FullName)) { continue }
-            $g = [pscustomobject]@{ Path = $d.FullName.TrimEnd('\'); Remote = $s.RemoteDefault; Hidden = $false }
+            $trusted = $false
+            $parentKey = $d.Parent.FullName.TrimEnd('\').ToLower()
+            foreach ($pe in @($s.Pending)) {
+                $t = ConvertFrom-Stamp $pe.Started
+                # only a folder made after the setup started
+                if ($t -and $pe.Parent.TrimEnd('\').ToLower() -eq $parentKey -and $d.CreationTimeUtc -ge $t) {
+                    $trusted = $true
+                    $s.Pending = @($s.Pending | Where-Object { $_ -ne $pe })   # one game per setup
+                    break
+                }
+            }
+            $g = [pscustomobject]@{ Path = $d.FullName.TrimEnd('\'); Remote = $s.RemoteDefault; Hidden = $false; Trusted = $trusted }
             $s.Games += $g
             $known[$key] = $g
             $changed = $true
@@ -1151,7 +1181,28 @@ function Find-Games {
     $s
 }
 
-function Get-GameInfo([string]$Dir) {
+function Confirm-GameTrusted([string]$Dir, [string]$Name) {
+    # Claude follows the rules and settings in a game's folder (CLAUDE.md, .claude\settings.json with its pre-approved
+    # commands and hooks), and git reads the folder's .git\config. So before this window starts Claude, makes a
+    # shortcut or runs git there, a game it didn't see being made needs a yes, once.
+    foreach ($g in (Get-Settings).Games) { if ($g.Path.ToLower() -eq $Dir.ToLower() -and $g.Trusted) { return $true } }
+    $msg = "Did you make $Name yourself, on this PC?`n`n$Dir`n`n" +
+        "Claude follows the rules and settings inside a game's folder, and they can run programs on your PC without asking. " +
+        "A game folder from someone else (a download, a ZIP, a friend's copy or a link from a video or Discord) could hold harmful ones.`n`n" +
+        'Choose Yes only if you made this game with Roblox Game Maker. You are asked once for each game.'
+    if (-not (Confirm-Box 'Is this your game?' $msg)) { return $false }
+    Set-GameSetting $Dir 'Trusted' $true
+    $true
+}
+
+function Get-GameRemote([string]$Dir) {
+    $s = Get-Settings
+    foreach ($g in $s.Games) { if ($g.Path.ToLower() -eq $Dir.ToLower()) { return [bool]$g.Remote } }
+    [bool]$s.RemoteDefault
+}
+
+function Get-GameInfo([string]$Dir, [switch]$NoGit) {
+    # -NoGit for a game that isn't trusted yet: a folder's .git\config can make git run programs
     $kind = $null
     if (Test-Path -LiteralPath $Dir -PathType Container) { $kind = Get-GameKind $Dir }
     $name = Split-Path -Leaf $Dir
@@ -1180,7 +1231,7 @@ function Get-GameInfo([string]$Dir) {
         if ($next.Length -gt 160) { $next = $next.Substring(0, 157) + '...' }
     }
     $handoff = $false; $saved = ''; $gh = ''
-    if ($kind -and (Find-Exe git) -and (Test-Path -LiteralPath (Join-Path $Dir '.git'))) {
+    if ($kind -and -not $NoGit -and (Find-Exe git) -and (Test-Path -LiteralPath (Join-Path $Dir '.git'))) {
         $r = Invoke-Quiet git "-C `"$Dir`" log -30 --format=%B%x1e"
         if ($r -and $r.Code -eq 0) {
             # the newest commit that mentions HANDOFF decides (handoff skill): open unless it says HANDOFF CLOSED
@@ -1208,7 +1259,7 @@ function Set-GameSetting([string]$Dir, [string]$Field, $Value) {
     $hit = $false
     foreach ($g in $s.Games) { if ($g.Path.ToLower() -eq $Dir.ToLower()) { $g.$Field = $Value; $hit = $true } }
     if (-not $hit) {
-        $g = [pscustomobject]@{ Path = $Dir; Remote = $s.RemoteDefault; Hidden = $false }
+        $g = [pscustomobject]@{ Path = $Dir; Remote = $s.RemoteDefault; Hidden = $false; Trusted = $false }
         $g.$Field = $Value
         $s.Games += $g
     }
@@ -1371,8 +1422,10 @@ function Update-MovedShortcuts([string]$Old, [string]$New, [string]$Desk = [Envi
 }
 
 function Move-Game([string]$Dir) {
-    $info = Get-GameInfo $Dir
+    $info = Get-GameInfo $Dir -NoGit
     if ($info.Kind -ne 'game') { Show-Info "Only a finished game folder can be moved here: $Dir"; return }
+    # the move runs git in the folder
+    if (-not (Confirm-GameTrusted $Dir $info.Name)) { return }
     $open = $script:Launched[$Dir.ToLower()]
     if ($open -and -not $open.HasExited) { Show-Info "Close the Claude window for $($info.Name) first (type /exit in it), then move the folder."; return }
     $d = New-Object System.Windows.Forms.FolderBrowserDialog
@@ -1461,37 +1514,49 @@ function Start-Building([string]$Dir) {
     $claude = Find-Exe claude
     if (-not $claude) { Show-Info 'Claude Code was not found. Check page 1.'; return }
     if ($Dir.Contains('%')) { Show-Info "This game's folder has a % in its path, so Claude can't be started there. Move the folder somewhere without one: $Dir"; return }
-    $info = Get-GameInfo $Dir
+    $info = Get-GameInfo $Dir -NoGit
     if ($info.Kind -ne 'game') { Show-Info "This folder isn't a finished game project: $Dir"; return }
+    if (-not (Confirm-GameTrusted $Dir $info.Name)) { return }
     $old = $script:Launched[$Dir.ToLower()]
     if ($old -and -not $old.HasExited) {
         $msg = "A Claude window for $($info.Name) is already open (opened from here).`n`nTwo Claude windows on one game would both use Studio and get in each other's way. Open another one anyway?"
         if (-not (Confirm-Box 'Already building' $msg)) { return }
     }
-    $remote = $true
-    foreach ($g in (Get-Settings).Games) { if ($g.Path.ToLower() -eq $Dir.ToLower()) { $remote = $g.Remote } }
-    $safe = Get-SafeName $info.Name
-    $rc = ''
-    if ($remote) { $rc = " --remote-control `"$safe`"" }
-    # the same command as the game's "Keep Building" shortcut (tools\make-shortcuts.ps1)
-    $line = "/s /k `"title Claude - $safe && cd /d `"$Dir`" && `"$claude`"$rc `"read instructions.md and continue`"`""
+    $line = Get-BuildCommand $Dir $info.Name (Get-GameRemote $Dir) $claude
     $script:Launched[$Dir.ToLower()] = Start-Process -FilePath (Join-Path $env:WINDIR 'System32\cmd.exe') -ArgumentList $line -WorkingDirectory $Dir -PassThru
 }
 
+function Get-BuildCommand([string]$Dir, [string]$Name, [bool]$Remote, [string]$Claude) {
+    # cmd.exe's arguments for Keep building, and for the game's Keep Building shortcut. Claude by its full path:
+    # cmd looks in the current folder (the game folder) before PATH, so a bare "claude" could run a file from there.
+    $safe = Get-SafeName $Name
+    $rc = ''
+    if ($Remote) { $rc = " --remote-control `"$safe`"" }
+    "/s /k `"title Claude - $safe && cd /d `"$Dir`" && `"$Claude`"$rc `"read instructions.md and continue`"`""
+}
+
 function New-GameShortcut([string]$Dir) {
-    $info = Get-GameInfo $Dir
-    $tool = Join-Path $Dir 'tools\make-shortcuts.ps1'
-    if (-not (Test-Path -LiteralPath $tool)) { Show-Info "This game has no tools\make-shortcuts.ps1, so a shortcut can't be made for it."; return }
-    $remote = $true
-    foreach ($g in (Get-Settings).Games) { if ($g.Path.ToLower() -eq $Dir.ToLower()) { $remote = $g.Remote } }
-    $a = "-NoProfile -ExecutionPolicy Bypass -File `"$tool`" -ProjectDir `"$Dir`" -Name `"$(Get-SafeName $info.Name)`""
-    if (-not $remote) { $a += ' -NoRemoteControl' }
-    $r = Invoke-Quiet powershell $a 60
-    if ($r -and $r.Code -eq 0) { Show-Info ("Made a desktop shortcut:`n" + $r.Out.Trim()) }
-    else {
-        $why = ''
-        if ($r) { $why = ($r.Err + ' ' + $r.Out).Trim() }
-        Show-Info "The shortcut couldn't be made. $why"
+    # made here rather than by the game's tools\make-shortcuts.ps1, so this button never runs a script from a game folder
+    $info = Get-GameInfo $Dir -NoGit
+    if ($info.Kind -ne 'game') { Show-Info "This folder isn't a finished game project: $Dir"; return }
+    if (-not (Confirm-GameTrusted $Dir $info.Name)) { return }
+    if ($Dir.Contains('%')) { Show-Info "This game's folder has a % in its path, so a shortcut can't start Claude there. Move the folder somewhere without one: $Dir"; return }
+    $claude = Find-Exe claude
+    if (-not $claude) { Show-Info 'Claude Code was not found. Check page 1.'; return }
+    $safe = Get-SafeName $info.Name
+    try {
+        $file = Join-Path ([Environment]::GetFolderPath('Desktop')) "$safe - Keep Building.lnk"
+        $sh = New-Object -ComObject WScript.Shell
+        $l = $sh.CreateShortcut($file)
+        $l.TargetPath = Join-Path $env:WINDIR 'System32\cmd.exe'
+        $l.Arguments = Get-BuildCommand $Dir $info.Name (Get-GameRemote $Dir) $claude
+        $l.WorkingDirectory = $Dir
+        $l.IconLocation = "$claude,0"
+        $l.Description = "Claude Code for $safe (continues the next task)"
+        $l.Save()
+        Show-Info "Made a desktop shortcut:`n$file"
+    } catch {
+        Show-Info "The shortcut couldn't be made. $($_.Exception.Message)"
     }
 }
 
@@ -1678,7 +1743,7 @@ function Show-Games {
     }
     # games waiting for you first, then the others by name; unfinished and missing folders last
     $items = @(foreach ($g in $games) {
-        $info = Get-GameInfo $g.Path
+        $info = Get-GameInfo $g.Path -NoGit:(-not $g.Trusted)
         $rank = 3
         if ($info.Kind -eq 'unfinished') { $rank = 2 }
         if ($info.Kind -eq 'game') { $rank = 1 }
@@ -1706,6 +1771,11 @@ function Show-Games {
         $names.Controls.Add((New-Label $i.Name ($W - (S 80)) -Bold -Size 12.5))
         $names.Controls.Add((New-Label $i.Path ($W - (S 80))))
         if ($i.Kind -eq 'game' -and -not $placeId) { $names.Controls.Add((New-Label 'Not saved to Roblox yet: its icon appears here after the first save.' ($W - (S 80)))) }
+        if ($i.Kind -and -not $g.Trusted) {
+            $u = New-Label "This window didn't see this game being made, so it asks whether it's yours before Claude or a shortcut runs anything in its folder." ($W - (S 80))
+            $u.ForeColor = Get-StateColour 'warn'
+            $names.Controls.Add($u)
+        }
         $head.Controls.Add($pic)
         $head.Controls.Add($names)
         $flow.Controls.Add($head)
@@ -1829,6 +1899,8 @@ function Start-Setup {
     try {
         $st = Get-Settings
         if ($folder -and -not ($st.Parents | Where-Object { $_.ToLower() -eq $folder.ToLower() })) { $st.Parents += $folder }
+        # the game folder setup makes in there counts as yours (Find-Games); the 5 newest setups are kept
+        if ($folder) { $st.Pending = @(@($st.Pending) + [pscustomobject]@{ Parent = $folder; Started = [datetime]::UtcNow.ToString('o') } | Select-Object -Last 5) }
         $st.RemoteDefault = [bool]$script:RcCheck.Checked
         Save-Settings $st
     } catch {}
@@ -2059,6 +2131,7 @@ function Show-Main {
             'Claude asks this before running a command or changing a file the template hasn''t already approved. Choose Yes for things that belong to the game. Choose No (then ask Claude what it is for) when the command installs something, deletes files outside the game folder, or is one you don''t recognise.')),
         @('Where the files come from', @(
             "This window downloads the template with git from the official page only: $RepoUrl. Get Roblox Game Maker itself only from that page too. The template lets Claude run some commands and use Studio without asking each time, so a changed copy from somewhere else (a video, a Discord link, a ""fixed"" version) could run things on your PC that you never agreed to.",
+            'Only build games you made yourself. Claude follows the rules and settings inside a game''s folder, and they can run programs on your PC, so a game folder from someone else (a download, a ZIP or a friend''s copy) could do harm. The My games page asks before it starts Claude in a game it didn''t see being made: choose No for anything you didn''t make.',
             'Claude sometimes takes pictures of the whole screen to check Studio. Close or minimise private things (emails, bank pages, chats) while it works.',
             'Keep a GitHub backup private: it holds your game''s server scripts, which cheaters could study.',
             'The My games page gets each game''s icon from Roblox''s public picture service. It sends only the game''s place id, and accepts pictures only from Roblox''s own image servers.'))
