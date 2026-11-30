@@ -66,7 +66,7 @@ Don't run the full health check at the start of a session; go straight from the 
 5. Mark the item "- [x]" (or "- [~]" if part of it needs me). If it is the file's first started item, change STATUS to IN PROGRESS. If every item is "- [x]", change STATUS to COMPLETE.
 6. Only ever edit the STATUS line and checkboxes in task files. Never change, delete or rewrite the task instructions themselves (unless I ask you to add or change an item).
 7. If the item added a feature players can see, add it to `store_page/description.txt` (the `player-text` skill).
-8. Save the game with the `save-game` skill (Save to Roblox + Save to File over "{{BACKUP_FILE}}" + the script copies in `src/`).
+8. Save the game with the `save-game` skill (Save to Roblox + the backup "{{BACKUP_FILE}}" + the script copies in `src/`).
 9. Commit to git: stage the changed files (task files, `devnotes/`, `src/`, skills, etc.) and commit with a short message such as "Build Phase 3: Shops". The backup .rbxl is big and git keeps every version of it, so stage it only in the commit before a STOP and in a HANDOFF commit; the commits in between leave it out. Do NOT add a Co-Authored-By line or any other AI attribution. Then push it (`git push`) if the repo has a remote. If the push fails, tell me why and carry on; never force-push.
 10. Give me a short progress update: what you built, what you tested and the results, any decisions you made at approval checkpoints, and anything that needs me. Then go straight on to the next item - unless that finished the task file or the next item is unrelated: then notify me and STOP (see "Keep going, but stop at task-file ends and topic changes").
 

@@ -5,12 +5,12 @@ description: Open {{GAME_NAME}} in Roblox Studio from its cloud save when Studio
 
 # Open {{GAME_NAME}} in Studio, then carry on
 
-Do this yourself; never ask the user to open Studio (they only need to step in for a sign-in).
+Do this yourself; never ask the user to open Studio (they only need to step in for a sign-in, and in the first session, before the game exists on Roblox).
 
 ## 1. Which place?
 The place id is on the `Place id:` line of `.claude/skills/save-game/SKILL.md`.
 - Digits = the game is saved on Roblox: open its cloud save (step 3a).
-- Still `{{PLACE_ID}}` = never saved to Roblox: open the backup file `{{PROJECT_DIR}}\{{BACKUP_FILE}}` (step 3b), then do save-game's "First save".
+- Still `{{PLACE_ID}}` = never saved to Roblox (only in the first session; there is no backup file yet either): this skill can't open it. Ask the user to open Roblox Studio with a new Baseplate (README Part 2, step 1), then do save-game's "First save".
 - If the project has more than one place (e.g. a staging copy for pictures), save-game lists them: pick the one the work needs (the open HANDOFF or task usually says). Unsure: ask.
 
 ## 2. Is it open already?
@@ -19,7 +19,7 @@ The place id is on the `Place id:` line of `.claude/skills/save-game/SKILL.md`.
 ## 3. Open it
 From the project folder, with the PowerShell tool (timeout 200000 ms; this spelling is approved in advance):
 - a. Cloud save: `powershell -ExecutionPolicy Bypass -File .claude/skills/open-studio/scripts/open-place.ps1 -PlaceId <place id>`
-- b. Backup file: `powershell -ExecutionPolicy Bypass -File .claude/skills/open-studio/scripts/open-place.ps1 -File "{{PROJECT_DIR}}\{{BACKUP_FILE}}"`
+- b. Backup file (only if the user asks to open the backup instead of the cloud save): `powershell -ExecutionPolicy Bypass -File .claude/skills/open-studio/scripts/open-place.ps1 -File "{{PROJECT_DIR}}\{{BACKUP_FILE}}"`
 
 It finds the newest installed Studio, looks up the place's universe id (Roblox's public API, sends only the place id), starts Studio on it and waits for the new window. It prints:
 - `OPENED ... -> window '<title>'` + every Studio window: go on to step 4.

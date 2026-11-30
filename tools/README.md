@@ -9,6 +9,9 @@
 - `cloud_save_time.py` - prints when a place was last saved to Roblox and how many seconds ago (the `save-game` skill uses it to prove a cloud save landed). Sends only the place id. Needs only Python.
   Run: `py -I tools/cloud_save_time.py <place id>`
 
+- `download_backup.py` - downloads the place's latest saved version from Roblox and writes it as the backup `.rbxl` (the `save-game` skill does this instead of clicking Save to File, when the Studio Assistant has permission). It only accepts a Roblox download link, checks the file is a real place file, and never replaces a good backup with a failed download. Needs only Python.
+  Run: `py -I tools/download_backup.py "<download link>" "<Game> Backup.rbxl"`
+
 - `store_edit.py` - turns a raw store-page screenshot (`store_page/<thumbnails|icon|passes>/<name>_raw.png`) into the finished image `<name>.png` in the same folder, then deletes the raw. Thumbnails: 16:9 crop, 1920x1080, optional text overlay. Icons/passes: square crop, 512x512, no text. Needs Python + Pillow.
   Run: `py tools/store_edit.py <raw> [--text "PLAY WITH FRIENDS!"] [--pos bottom|top|top-left|...] [--focus 0.5,0.5] [--preview <dir>] [--keep-raw]`. `--preview` writes a phone-size thumbnail, or a tiny + circle-cropped icon, for checking.
 
