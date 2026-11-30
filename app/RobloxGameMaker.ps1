@@ -65,6 +65,7 @@ $script:Busy = $false
 $script:Results = @()
 $script:Genres = @()
 $script:Scale = 1.0
+$script:McpTest = $null   # the last Test connection result
 
 # ---------------------------------------------------------------- helpers
 
@@ -368,11 +369,102 @@ function Test-Studio {
 function Test-Mcp {
     $name = "Studio's MCP server"
     if (Test-Path -LiteralPath (Join-Path $env:LOCALAPPDATA 'Roblox\mcp.bat')) {
-        return New-Row mcp $name ok 'Turned on. This is the link that lets Claude build and test in Studio.'
+        $test = Act 'Test connection' 'mcp-test'
+        $last = $script:McpTest
+        if (-not $last) {
+            return New-Row mcp $name ok 'Turned on. This is the link that lets Claude build and test in Studio. Open Studio with a place, then press Test connection to check Claude can reach it.' @($test)
+        }
+        if ($last.State -eq 'ok') { return New-Row mcp $name ok "Turned on and connected: $($last.Short)" @($test) }
+        return New-Row mcp $name warn "Turned on, but the last test found a problem: $($last.Short)" @($test, (Act 'Show me how' 'mcp-help'))
     }
     if (-not (Find-Studio)) { return New-Row mcp $name off 'Install Roblox Studio first.' }
     New-Row mcp $name bad 'Not turned on yet. It is the link that lets Claude build and test in Studio, and it is a setting inside Studio.' @(
         (Act 'Show me how' 'mcp-help'), (Act 'Open Studio' 'open-studio'))
+}
+
+function Test-McpConnection {
+    # Starts Studio's MCP server the same way the template's .mcp.json does, asks it which Studio windows are
+    # connected (list_roblox_studios), then closes it. Nothing is sent anywhere else: the server only talks to
+    # Studio on this PC. Returns State (ok / none / fail), Short (one line for page 1) and Text (the full answer).
+    $bat = Join-Path $env:LOCALAPPDATA 'Roblox\mcp.bat'
+    $fail = { param($s, $t) [pscustomobject]@{ State = 'fail'; Short = $s; Text = $t } }
+    if (-not (Test-Path -LiteralPath $bat)) { return & $fail 'mcp.bat is missing.' "Studio's MCP server isn't turned on yet." }
+    $psi = New-Object System.Diagnostics.ProcessStartInfo
+    $psi.FileName = Join-Path $env:WINDIR 'System32\cmd.exe'
+    $psi.Arguments = "/d /c `"cd /d `"$(Split-Path -Parent $bat)`" && .\mcp.bat`""
+    $psi.UseShellExecute = $false
+    $psi.RedirectStandardInput = $true
+    $psi.RedirectStandardOutput = $true
+    $psi.RedirectStandardError = $true
+    $psi.CreateNoWindow = $true
+    $p = [System.Diagnostics.Process]::Start($psi)
+    $null = $p.StandardError.ReadToEndAsync()
+    $send = {
+        param($o)
+        $p.StandardInput.WriteLine(($o | ConvertTo-Json -Compress -Depth 10))
+        $p.StandardInput.Flush()
+    }
+    $reply = {
+        param([int]$Id, [int]$Sec)
+        $sw = [System.Diagnostics.Stopwatch]::StartNew()
+        while ($sw.Elapsed.TotalSeconds -lt $Sec) {
+            $t = $p.StandardOutput.ReadLineAsync()
+            while (-not $t.Wait(150)) {
+                if ($script:Form) { [System.Windows.Forms.Application]::DoEvents() }
+                if ($sw.Elapsed.TotalSeconds -gt $Sec) { return $null }
+            }
+            if ($null -eq $t.Result) { return $null }   # the server stopped
+            try { $m = $t.Result | ConvertFrom-Json } catch { continue }
+            if ($m.id -eq $Id) { return $m }
+        }
+        $null
+    }
+    try {
+        & $send @{ jsonrpc = '2.0'; id = 1; method = 'initialize'
+            params = @{ protocolVersion = '2025-06-18'; capabilities = @{}; clientInfo = @{ name = 'roblox-game-maker'; version = '1.0' } } }
+        $r1 = & $reply 1 30
+        if (-not $r1 -or -not $r1.result) {
+            return & $fail "the MCP server didn't answer." ("Studio's MCP server didn't start or didn't answer.`n`n" +
+                'Open Roblox Studio, check Enable Studio as MCP server is still on (Assistant > ... > Settings > MCP Servers), then test again. If Studio was just updated, opening it once usually fixes this.')
+        }
+        & $send @{ jsonrpc = '2.0'; method = 'notifications/initialized' }
+        & $send @{ jsonrpc = '2.0'; id = 2; method = 'tools/call'; params = @{ name = 'list_roblox_studios'; arguments = @{} } }
+        $r2 = & $reply 2 30
+        if (-not $r2 -or -not $r2.result -or $r2.result.isError) {
+            $why = ''
+            if ($r2 -and $r2.result) { $why = (@($r2.result.content) | ForEach-Object { $_.text }) -join ' ' }
+            if ($r2 -and $r2.error) { $why = "$($r2.error.message)" }
+            return & $fail "the server answered but couldn't list Studio's windows." "Studio's MCP server started, but couldn't list Studio's windows. $why"
+        }
+        $text = (@($r2.result.content) | ForEach-Object { $_.text }) -join ''
+        $studios = @()
+        try { $studios = @((ConvertFrom-Json $text).studios) } catch {}
+        if ($studios.Count -eq 0) {
+            return [pscustomobject]@{ State = 'none'; Short = 'no Studio window is connected.'
+                Text = ("Studio's MCP server works, but no Studio window is connected to it.`n`n" +
+                    'Open Roblox Studio with a place (for example File > New > Baseplate), wait about 30 seconds, then test again. ' +
+                    "If it still finds none, check Enable Studio as MCP server is still on (Assistant > ... > Settings > MCP Servers).") }
+        }
+        # Studio's start page is listed too, with no name and the state "Place is not open"
+        $places = @($studios | Where-Object { $_.name -and "$($_.mode)" -ne 'Unavailable' })
+        if ($places.Count -eq 0) {
+            return [pscustomobject]@{ State = 'ok'; Short = 'Studio answers, but no place is open in it yet.'
+                Text = ("Connected. Claude can reach Roblox Studio.`n`n" +
+                    'No place is open in Studio yet, so there is nothing to build in. Before you start a game, open a new Baseplate in Studio (File > New > Baseplate).') }
+        }
+        $names = @($places | ForEach-Object { "$($_.name) ($($_.mode))" })
+        [pscustomobject]@{ State = 'ok'; Short = "Studio is open with $($places.Count) place(s) and answering."
+            Text = "Connected. Claude can reach Roblox Studio.`n`nOpen in Studio:`n- " + ($names -join "`n- ") }
+    } catch {
+        return & $fail "the test failed ($($_.Exception.Message))." "The test failed: $($_.Exception.Message)"
+    } finally {
+        try { $p.StandardInput.Close() } catch {}
+        if (-not $p.WaitForExit(5000)) {
+            # closing its input normally stops the server; if not, stop it and anything it started
+            $tk = Join-Path $env:WINDIR 'System32\taskkill.exe'
+            try { Start-Process -FilePath $tk -ArgumentList "/T /F /PID $($p.Id)" -WindowStyle Hidden -Wait } catch {}
+        }
+    }
 }
 
 function Test-Pillow {
@@ -678,6 +770,12 @@ function Invoke-Action($a) {
                 "6. Come back here and press Check again.`n`n" +
                 "Roblox sometimes moves these menus. Press Yes to open Roblox's own guide in your browser, or No to close this."
             if (Confirm-Box "Studio's MCP server" $t) { Start-Process $Links.Mcp }
+        }
+        'mcp-test' {
+            Set-Busy $true "Testing the connection to Studio..."
+            try { $script:McpTest = Test-McpConnection } finally { Set-Busy $false '' }
+            Show-Info $script:McpTest.Text 'Test connection'
+            Invoke-Checks
         }
         'open-studio' {
             $s = Find-Studio
@@ -1170,6 +1268,8 @@ function Invoke-SelfTest {
         $acts = ($r.Actions | ForEach-Object { $_.Text }) -join ', '
         "[{0}] {1}: {2}{3}" -f $r.State, $r.Name, (& $mask $r.Detail), $(if ($acts) { "  {$acts}" } else { '' })
     }
+    $m = Test-McpConnection
+    "MCP test: [$($m.State)] $($m.Short)"
     "Clean: " + (Get-CleanText 'cosy "fishing" & farming; 100% fun! <b>')
     "Prompt: " + (Get-SetupPrompt 'Tycoon' 'list' 'C:\Users\x\Documents\Roblox Games' $false $true $false)
 }
