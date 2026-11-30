@@ -9,7 +9,9 @@
 #          MCP server, and the optional extras. Anything missing gets a button. Every install asks first and runs
 #          in its own window, so you can see what it does.
 #   Page 2 starts Claude in the template with your choices for SETUP.md (genre, folder, GitHub, shortcut).
-#   Page 3 is about staying safe (signing in, keys, Remote Control).
+#   Page 3, My games, lists the games made from the template: Keep building, what's next, and whether a game is
+#          waiting for you (a HUMAN CHECK). Its list is kept in %LOCALAPPDATA%\Roblox Game Maker\settings.json.
+#   Page 4 is about staying safe (signing in, keys, Remote Control).
 #
 # The template (CLAUDE.md, the skills, SETUP.md and the build plan templates) is downloaded with git from the
 # official GitHub page into %LOCALAPPDATA%\Roblox Game Maker\template, and can be updated from page 1.
@@ -107,6 +109,8 @@ function Invoke-Quiet([string]$Exe, [string]$Arguments, [int]$TimeoutSec = 30) {
     $psi.RedirectStandardOutput = $true
     $psi.RedirectStandardError = $true
     $psi.CreateNoWindow = $true
+    $psi.StandardOutputEncoding = [Text.Encoding]::UTF8
+    $psi.StandardErrorEncoding = [Text.Encoding]::UTF8
     $p = [System.Diagnostics.Process]::Start($psi)
     $out = $p.StandardOutput.ReadToEndAsync()
     $err = $p.StandardError.ReadToEndAsync()
@@ -166,7 +170,7 @@ function Get-SetupPrompt([string]$Genre, [string]$Source, [string]$Folder, [bool
     if ($Folder) { $parts += "folder=$Folder" }
     $parts += "github=$($yn[$GitHub])"
     $parts += "shortcut=$($yn[$Shortcut])"
-    $parts += "remote=$($yn[$Shortcut -and $Remote])"
+    $parts += "remote=$($yn[$Remote])"
     'read SETUP.md and follow it. SETUP-WINDOW: ' + ($parts -join '; ')
 }
 
@@ -799,6 +803,19 @@ function Invoke-Action($a) {
                 "- In Claude's settings file: open the .claude folder in your Windows user folder, open settings.json in Notepad and delete that line (or the apiKeyHelper line).`n" +
                 "- In the window that opened this one: close this window and open it again with the desktop shortcut.`n`nThen press Check again.") 'Removing a setting'
         }
+        'game-build' { Start-Building $a.Arg }
+        'game-folder' { Start-Process -FilePath (Join-Path $env:WINDIR 'explorer.exe') -ArgumentList "`"$($a.Arg)`"" }
+        'game-github' { Start-Process $a.Arg }
+        'game-shortcut' { New-GameShortcut $a.Arg }
+        'game-remove' {
+            if (Confirm-Box 'Remove from the list' "Remove this game from the list?`n`n$($a.Arg)`n`nIts folder and files stay exactly as they are. You can add it back with Add a game folder.") {
+                Set-GameSetting $a.Arg 'Hidden' $true
+                Show-Games
+            }
+        }
+        'games-add' { Add-GameFolder; Show-Games }
+        'games-refresh' { $script:IconsFresh = $true; try { Show-Games } finally { $script:IconsFresh = $false } }
+        'game-move' { Move-Game $a.Arg; Show-Games }
         'template-get' { Get-Template; Invoke-Checks }
         'template-update' { Update-Template; Invoke-Checks }
     }
@@ -820,10 +837,400 @@ function Invoke-Checks {
     if ($script:Form) {
         Show-Rows $script:Results
         Update-StartPage
+        if ($script:Tabs.SelectedIndex -eq 2) { Show-Games }
     }
 }
 
 # ---------------------------------------------------------------- window
+
+# ---------------------------------------------------------------- my games
+
+# The app's own list of games and choices. Only folder paths and yes/no choices: nothing secret.
+$SettingsFile = Join-Path $AppHome 'settings.json'
+$script:Launched = @{}   # game folder -> the Claude window this app opened for it
+$script:IconsFresh = $false   # Refresh downloads the games' icons again
+
+function Get-Settings {
+    $s = $null
+    if (Test-Path -LiteralPath $SettingsFile) { try { $s = [IO.File]::ReadAllText($SettingsFile) | ConvertFrom-Json } catch {} }
+    $parents = @()
+    $games = @()
+    $remote = $true
+    if ($s) {
+        if ($s.Parents) { $parents = @($s.Parents | ForEach-Object { "$_" }) }
+        if ($s.Games) {
+            $games = @($s.Games | ForEach-Object { [pscustomobject]@{ Path = "$($_.Path)"; Remote = [bool]$_.Remote; Hidden = [bool]$_.Hidden } })
+        }
+        if ($null -ne $s.RemoteDefault) { $remote = [bool]$s.RemoteDefault }
+    }
+    [pscustomobject]@{ Parents = $parents; Games = $games; RemoteDefault = $remote }
+}
+
+function Save-Settings($s) {
+    New-Item -ItemType Directory -Force -Path $AppHome | Out-Null
+    $o = [ordered]@{
+        Parents = @($s.Parents)
+        Games = @($s.Games | ForEach-Object { [ordered]@{ Path = $_.Path; Remote = $_.Remote; Hidden = $_.Hidden } })
+        RemoteDefault = $s.RemoteDefault
+    }
+    [IO.File]::WriteAllText($SettingsFile, ($o | ConvertTo-Json -Depth 5), (New-Object Text.UTF8Encoding($false)))
+}
+
+function Get-GameKind([string]$Dir) {
+    # 'game' once setup has finished, 'unfinished' while SETUP.md is still there, otherwise $null
+    if (-not (Test-Path -LiteralPath (Join-Path $Dir 'CLAUDE.md'))) { return $null }
+    if (-not (Test-Path -LiteralPath (Join-Path $Dir '.claude\skills'))) { return $null }
+    if (Test-Path -LiteralPath (Join-Path $Dir 'TEMPLATE_MASTER.txt')) { return $null }
+    if ($script:Template -and (Test-Inside $Dir $script:Template)) { return $null }
+    if (Test-Path -LiteralPath (Join-Path $Dir 'SETUP.md')) { return 'unfinished' }
+    if (Test-Path -LiteralPath (Join-Path $Dir 'instructions.md')) { return 'game' }
+    $null
+}
+
+function Find-Games {
+    # adds any new game folders found in the games folders; games removed from the list stay removed
+    $s = Get-Settings
+    $known = @{}
+    foreach ($g in $s.Games) { $known[$g.Path.TrimEnd('\').ToLower()] = $g }
+    $parents = @($s.Parents) + @(Join-Path ([Environment]::GetFolderPath('MyDocuments')) 'Roblox Games')
+    $changed = $false
+    foreach ($p in ($parents | Select-Object -Unique)) {
+        if (-not $p -or -not (Test-Path -LiteralPath $p -PathType Container)) { continue }
+        foreach ($d in @(Get-ChildItem -LiteralPath $p -Directory -ErrorAction SilentlyContinue)) {
+            $key = $d.FullName.TrimEnd('\').ToLower()
+            if ($known.ContainsKey($key) -or -not (Get-GameKind $d.FullName)) { continue }
+            $g = [pscustomobject]@{ Path = $d.FullName.TrimEnd('\'); Remote = $s.RemoteDefault; Hidden = $false }
+            $s.Games += $g
+            $known[$key] = $g
+            $changed = $true
+        }
+    }
+    if ($changed) { Save-Settings $s }
+    $s
+}
+
+function Get-GameInfo([string]$Dir) {
+    $kind = $null
+    if (Test-Path -LiteralPath $Dir -PathType Container) { $kind = Get-GameKind $Dir }
+    $name = Split-Path -Leaf $Dir
+    $cm = Join-Path $Dir 'CLAUDE.md'
+    if ($kind -and (Test-Path -LiteralPath $cm)) {
+        $title = '^# (.+?) ' + [char]0x2014 + ' rules for Claude'
+        foreach ($line in [IO.File]::ReadAllLines($cm)) {
+            if ($line -match $title) {
+                if ($Matches[1] -notmatch '\{\{') { $name = $Matches[1].Trim() }
+                break
+            }
+        }
+    }
+    $done = 0; $todo = 0; $next = ''
+    if ($kind -eq 'game') {
+        $files = @(Get-ChildItem -LiteralPath $Dir -File -Filter '*.md' | Where-Object { $_.Name -match '^\d\d_.+\.md$' } | Sort-Object Name)
+        foreach ($f in $files) {
+            foreach ($line in [IO.File]::ReadAllLines($f.FullName)) {
+                if ($line -match '^\s*- \[[xX]\]') { $done++ }
+                elseif ($line -match '^\s*- \[ \]\s*(.+)$') {
+                    $todo++
+                    if (-not $next) { $next = ($Matches[1] -replace '[*`]', '').Trim() }
+                }
+            }
+        }
+        if ($next.Length -gt 160) { $next = $next.Substring(0, 157) + '...' }
+    }
+    $handoff = $false; $saved = ''; $gh = ''
+    if ($kind -and (Find-Exe git) -and (Test-Path -LiteralPath (Join-Path $Dir '.git'))) {
+        $r = Invoke-Quiet git "-C `"$Dir`" log -30 --format=%B%x1e"
+        if ($r -and $r.Code -eq 0) {
+            # the newest commit that mentions HANDOFF decides (handoff skill): open unless it says HANDOFF CLOSED
+            foreach ($msg in $r.Out.Split([char]0x1e)) {
+                if ($msg -match 'HANDOFF') { $handoff = ($msg -notmatch 'HANDOFF CLOSED'); break }
+            }
+        }
+        $l = Invoke-Quiet git "-C `"$Dir`" log -1 --format=%cr"
+        if ($l -and $l.Code -eq 0) { $saved = $l.Out.Trim() }
+        $o = Invoke-Quiet git "-C `"$Dir`" remote get-url origin"
+        if ($o -and $o.Code -eq 0) {
+            $u = $o.Out.Trim()
+            if ($u -match '^https://github\.com/([^/\s]+)/([^/\s]+?)(\.git)?/?$') { $gh = "https://github.com/$($Matches[1])/$($Matches[2])" }
+            elseif ($u -match '^git@github\.com:([^/\s]+)/([^/\s]+?)(\.git)?$') { $gh = "https://github.com/$($Matches[1])/$($Matches[2])" }
+        }
+    }
+    [pscustomobject]@{
+        Path = $Dir; Kind = $kind; Name = $name; Done = $done; Todo = $todo; Next = $next
+        Waiting = ($next -match 'HUMAN CHECK'); Handoff = $handoff; Saved = $saved; GitHub = $gh
+    }
+}
+
+function Set-GameSetting([string]$Dir, [string]$Field, $Value) {
+    $s = Get-Settings
+    $hit = $false
+    foreach ($g in $s.Games) { if ($g.Path.ToLower() -eq $Dir.ToLower()) { $g.$Field = $Value; $hit = $true } }
+    if (-not $hit) {
+        $g = [pscustomobject]@{ Path = $Dir; Remote = $s.RemoteDefault; Hidden = $false }
+        $g.$Field = $Value
+        $s.Games += $g
+    }
+    Save-Settings $s
+}
+
+function Get-GamePlaceId([string]$Dir) {
+    # the place id is written into the game's save-game skill at its first Save to Roblox
+    $f = Join-Path $Dir '.claude\skills\save-game\SKILL.md'
+    if (-not (Test-Path -LiteralPath $f)) { return $null }
+    foreach ($line in [IO.File]::ReadAllLines($f)) {
+        if ($line -match '^Place id: `(\d{1,20})`') { return $Matches[1] }
+    }
+    $null
+}
+
+function Get-WebBytes([string]$Url, [int]$TimeoutSec = 15, [int]$MaxBytes = 2097152) {
+    # downloads a small file without freezing the window; $null on any failure
+    try {
+        [Net.ServicePointManager]::SecurityProtocol = [Net.ServicePointManager]::SecurityProtocol -bor [Net.SecurityProtocolType]::Tls12
+        $wc = New-Object System.Net.WebClient
+        $wc.Headers['User-Agent'] = 'RobloxGameMaker'
+        $task = $wc.DownloadDataTaskAsync($Url)
+        $sw = [System.Diagnostics.Stopwatch]::StartNew()
+        while (-not $task.Wait(100)) {
+            if ($script:Form) { [System.Windows.Forms.Application]::DoEvents() }
+            if ($sw.Elapsed.TotalSeconds -gt $TimeoutSec) { $wc.CancelAsync(); return $null }
+        }
+        $b = $task.Result
+        if (-not $b -or $b.Length -gt $MaxBytes) { return $null }
+        return ,$b
+    } catch { return $null }
+}
+
+function Read-ImageFile([string]$Path) {
+    # loads a picture without keeping the file locked
+    try {
+        $ms = New-Object System.IO.MemoryStream(, [IO.File]::ReadAllBytes($Path))
+        $img = [System.Drawing.Image]::FromStream($ms)
+        $copy = New-Object System.Drawing.Bitmap($img)
+        $img.Dispose(); $ms.Dispose()
+        return $copy
+    } catch { return $null }
+}
+
+function Get-GameIcon([string]$PlaceId, [switch]$Fresh) {
+    # The game's icon from Roblox's public thumbnails service. Sends only the place id. The picture is cached
+    # for a day in %LOCALAPPDATA%\Roblox Game Maker\icons. $null when there is no icon yet (or no internet).
+    if (-not $PlaceId) { return $null }
+    $dir = Join-Path $AppHome 'icons'
+    $file = Join-Path $dir "$PlaceId.png"
+    $cached = Test-Path -LiteralPath $file
+    if ($cached -and -not $Fresh -and ((Get-Date) - (Get-Item -LiteralPath $file).LastWriteTime).TotalHours -lt 24) { return Read-ImageFile $file }
+    $json = Get-WebBytes "https://thumbnails.roblox.com/v1/places/gameicons?placeIds=$PlaceId&size=150x150&format=Png&isCircular=false" 15 65536
+    $url = $null
+    if ($json) {
+        try {
+            $d = ([Text.Encoding]::UTF8.GetString($json) | ConvertFrom-Json).data | Select-Object -First 1
+            if ($d -and $d.state -eq 'Completed') { $url = "$($d.imageUrl)" }
+        } catch {}
+    }
+    # only pictures from Roblox's own image servers
+    if ($url -and $url -match '^https://[a-z0-9-]+\.rbxcdn\.com/') {
+        $png = Get-WebBytes $url 15
+        if ($png) {
+            try {
+                $ms = New-Object System.IO.MemoryStream(, $png)
+                $img = [System.Drawing.Image]::FromStream($ms)   # throws if it isn't a picture
+                New-Item -ItemType Directory -Force -Path $dir | Out-Null
+                $img.Save($file, [System.Drawing.Imaging.ImageFormat]::Png)
+                $img.Dispose(); $ms.Dispose()
+                return Read-ImageFile $file
+            } catch {}
+        }
+    }
+    if ($cached) { return Read-ImageFile $file }
+    $null
+}
+
+function Update-MovedPaths([string]$Old, [string]$New) {
+    # Setup wrote the game's folder path into some of its files (fill-placeholders.ps1). Swap it for the new one,
+    # in the same kinds of text files, written the three ways a path appears: C:\x, C:/x and C:\\x (in JSON).
+    $exts = '.md', '.txt', '.json', '.luau', '.lua', '.ps1', '.py'
+    $forms = @(
+        @($Old, $New),
+        @($Old.Replace('\', '/'), $New.Replace('\', '/')),
+        @($Old.Replace('\', '\\'), $New.Replace('\', '\\'))
+    )
+    $utf8 = New-Object System.Text.UTF8Encoding($false)
+    $changed = @()
+    foreach ($f in @(Get-ChildItem -LiteralPath $New -Recurse -File -ErrorAction SilentlyContinue)) {
+        if ($exts -notcontains $f.Extension.ToLower()) { continue }
+        if ($f.FullName -match '\\\.git\\') { continue }
+        $text = [IO.File]::ReadAllText($f.FullName)
+        $out = $text
+        # the JSON form first, so its double backslashes aren't half-replaced by the plain form
+        foreach ($p in @($forms[2], $forms[0], $forms[1])) {
+            # only the whole folder name: C:\Games\Kart must not also change C:\Games\Karts
+            $out = [regex]::Replace($out, [regex]::Escape($p[0]) + '(?![A-Za-z0-9_.-])', $p[1].Replace('$', '$$'), 'IgnoreCase')
+        }
+        if ($out -ne $text) {
+            [IO.File]::WriteAllText($f.FullName, $out, $utf8)
+            $changed += $f.FullName.Substring($New.Length + 1)
+        }
+    }
+    $changed
+}
+
+function Update-MovedShortcuts([string]$Old, [string]$New, [string]$Desk = [Environment]::GetFolderPath('Desktop')) {
+    # desktop "Keep Building" shortcuts that point at the old folder
+    $n = 0
+    $desk = $Desk
+    $sh = New-Object -ComObject WScript.Shell
+    foreach ($f in @(Get-ChildItem -LiteralPath $desk -Filter '*.lnk' -ErrorAction SilentlyContinue)) {
+        try {
+            $l = $sh.CreateShortcut($f.FullName)
+            $hit = $false
+            foreach ($prop in 'TargetPath', 'Arguments', 'WorkingDirectory') {
+                $v = "$($l.$prop)"
+                if ($v.IndexOf($Old, [StringComparison]::OrdinalIgnoreCase) -ge 0) {
+                    $l.$prop = [regex]::Replace($v, [regex]::Escape($Old), $New.Replace('$', '$$'), 'IgnoreCase')
+                    $hit = $true
+                }
+            }
+            if ($hit) { $l.Save(); $n++ }
+        } catch {}
+    }
+    $n
+}
+
+function Move-Game([string]$Dir) {
+    $info = Get-GameInfo $Dir
+    if ($info.Kind -ne 'game') { Show-Info "Only a finished game folder can be moved here: $Dir"; return }
+    $open = $script:Launched[$Dir.ToLower()]
+    if ($open -and -not $open.HasExited) { Show-Info "Close the Claude window for $($info.Name) first (type /exit in it), then move the folder."; return }
+    $d = New-Object System.Windows.Forms.FolderBrowserDialog
+    $d.Description = "Choose where to move $($info.Name). Its folder ($(Split-Path -Leaf $Dir)) goes inside the folder you pick."
+    $d.ShowNewFolderButton = $true
+    if ($d.ShowDialog($script:Form) -ne 'OK') { return }
+    $parent = $d.SelectedPath.TrimEnd('\')
+    $dest = Join-Path $parent (Split-Path -Leaf $Dir)
+    if ($dest.Contains('%') -or $dest.Contains(';')) { Show-Info 'Pick a folder whose path has no % or ; in it.'; return }
+    if ($dest -notmatch '^[A-Za-z]:\\') { Show-Info 'Pick a folder on this PC, for example in Documents.'; return }
+    if (Test-Inside $dest $Dir) { Show-Info "That folder is inside the game's own folder. Pick a folder outside it."; return }
+    if ((Test-Inside $dest $AppHome) -or ($script:Template -and (Test-Inside $dest $script:Template))) { Show-Info 'Pick a folder outside the template, for example in Documents.'; return }
+    if (Test-Inside $dest (Join-Path $env:USERPROFILE '.claude')) { Show-Info "That folder holds Claude's own settings and sign-in. Pick another one, for example in Documents."; return }
+    if (Test-Path -LiteralPath $dest) { Show-Info "There is already a folder called $(Split-Path -Leaf $Dir) there:`n$dest`n`nPick another place."; return }
+    $msg = "Move $($info.Name)?`n`nFrom: $Dir`nTo:   $dest`n`n" +
+        "Close Roblox Studio and any Claude or File Explorer window using this folder first.`n`n" +
+        "The game's files, progress and git history all move with it. The app then updates the folder path written in the game's files, its desktop shortcut (if it has one) and this list. " +
+        "The next time Claude starts there, it asks whether you trust the folder again: choose Yes."
+    if (-not (Confirm-Box 'Move the game folder' $msg)) { return }
+
+    Set-Busy $true "Moving $($info.Name)..."
+    try { $r = Invoke-GameMove $Dir $dest $parent } finally { Set-Busy $false '' }
+    if ($r.Ok) { Show-Info $r.Text 'Game moved' } else { Show-Info $r.Text 'The game was not moved' }
+}
+
+function Invoke-GameMove([string]$Dir, [string]$dest, [string]$parent) {
+    # the move itself, with no dialogs (Move-Game asks first). Returns Ok and the Text to show.
+    $info = Get-GameInfo $Dir
+    $fail = { param($m) [pscustomobject]@{ Ok = $false; Text = $m } }
+    try {
+        $sameDrive = ([IO.Path]::GetPathRoot($Dir)).ToLower() -eq ([IO.Path]::GetPathRoot($dest)).ToLower()
+        if ($sameDrive) {
+            try { [IO.Directory]::Move($Dir, $dest) }
+            catch {
+                return & $fail "It couldn't be moved, and nothing was changed.`n`n$($_.Exception.Message)`n`nClose Roblox Studio and any Claude or File Explorer window using the folder, then try again."
+            }
+        } else {
+            # another drive: copy, check every file arrived, and only then delete the old folder
+            $r = Invoke-Quiet robocopy "`"$Dir`" `"$dest`" /E /COPY:DAT /DCOPY:T /R:1 /W:1 /NFL /NDL /NJH /NJS /NP" 3600
+            $srcFiles = @(Get-ChildItem -LiteralPath $Dir -Recurse -File -Force -ErrorAction SilentlyContinue)
+            $dstFiles = @(Get-ChildItem -LiteralPath $dest -Recurse -File -Force -ErrorAction SilentlyContinue)
+            $srcSize = ($srcFiles | Measure-Object Length -Sum).Sum
+            $dstSize = ($dstFiles | Measure-Object Length -Sum).Sum
+            if (-not $r -or $r.Code -ge 8 -or $srcFiles.Count -ne $dstFiles.Count -or $srcSize -ne $dstSize) {
+                return & $fail "The copy to the new place didn't finish, so the game stays where it was:`n$Dir`n`nThe half-made copy is in:`n$dest`n`nYou can delete that copy, then try again."
+            }
+            $leftover = $false
+            try { Remove-Item -LiteralPath $Dir -Recurse -Force } catch { $leftover = $true }
+        }
+        $changed = @(Update-MovedPaths $Dir $dest)
+        $committed = $false
+        if ($changed.Count -and (Find-Exe git) -and (Test-Path -LiteralPath (Join-Path $dest '.git'))) {
+            $tracked = @()
+            foreach ($c in $changed) {
+                $t = Invoke-Quiet git "-C `"$dest`" ls-files --error-unmatch -- `"$c`""
+                if ($t -and $t.Code -eq 0) { $tracked += $c }
+            }
+            if ($tracked.Count) {
+                $list = ($tracked | ForEach-Object { "`"$_`"" }) -join ' '
+                $cm = Invoke-Quiet git "-C `"$dest`" commit -q -m `"moved the game folder`" -m `"new folder: $dest`" -- $list" 60
+                $committed = ($cm -and $cm.Code -eq 0)
+            }
+        }
+        $links = Update-MovedShortcuts $Dir $dest
+        $s = Get-Settings
+        foreach ($g in $s.Games) { if ($g.Path.ToLower() -eq $Dir.ToLower()) { $g.Path = $dest; $g.Hidden = $false } }
+        if (-not ($s.Parents | Where-Object { $_.ToLower() -eq $parent.ToLower() })) { $s.Parents += $parent }
+        Save-Settings $s
+        $t = "$($info.Name) is now in:`n$dest"
+        if ($changed.Count) {
+            $t += "`n`nThe folder path was updated in $($changed.Count) of its files"
+            if ($committed) { $t += ' (saved in its git history as "moved the game folder").' } else { $t += '. Claude saves that change in git with its next commit.' }
+        }
+        if ($links) { $t += "`n`nUpdated $links desktop shortcut(s)." }
+        if ($leftover) { $t += "`n`nThe old folder couldn't be deleted completely. Delete it yourself once nothing is using it:`n$Dir" }
+        $t += "`n`nThe next time Claude starts there, it asks whether you trust the folder: choose Yes."
+        return [pscustomobject]@{ Ok = $true; Text = $t }
+    } catch {
+        return & $fail "Something went wrong while moving: $($_.Exception.Message)"
+    }
+}
+
+function Get-SafeName([string]$Name) { ($Name -replace '[\\/:*?"<>|&^%]', '').Trim() }
+
+function Start-Building([string]$Dir) {
+    $claude = Find-Exe claude
+    if (-not $claude) { Show-Info 'Claude Code was not found. Check page 1.'; return }
+    if ($Dir.Contains('%')) { Show-Info "This game's folder has a % in its path, so Claude can't be started there. Move the folder somewhere without one: $Dir"; return }
+    $info = Get-GameInfo $Dir
+    if ($info.Kind -ne 'game') { Show-Info "This folder isn't a finished game project: $Dir"; return }
+    $old = $script:Launched[$Dir.ToLower()]
+    if ($old -and -not $old.HasExited) {
+        $msg = "A Claude window for $($info.Name) is already open (opened from here).`n`nTwo Claude windows on one game would both use Studio and get in each other's way. Open another one anyway?"
+        if (-not (Confirm-Box 'Already building' $msg)) { return }
+    }
+    $remote = $true
+    foreach ($g in (Get-Settings).Games) { if ($g.Path.ToLower() -eq $Dir.ToLower()) { $remote = $g.Remote } }
+    $safe = Get-SafeName $info.Name
+    $rc = ''
+    if ($remote) { $rc = " --remote-control `"$safe`"" }
+    # the same command as the game's "Keep Building" shortcut (tools\make-shortcuts.ps1)
+    $line = "/s /k `"title Claude - $safe && cd /d `"$Dir`" && `"$claude`"$rc `"read instructions.md and continue`"`""
+    $script:Launched[$Dir.ToLower()] = Start-Process -FilePath (Join-Path $env:WINDIR 'System32\cmd.exe') -ArgumentList $line -WorkingDirectory $Dir -PassThru
+}
+
+function New-GameShortcut([string]$Dir) {
+    $info = Get-GameInfo $Dir
+    $tool = Join-Path $Dir 'tools\make-shortcuts.ps1'
+    if (-not (Test-Path -LiteralPath $tool)) { Show-Info "This game has no tools\make-shortcuts.ps1, so a shortcut can't be made for it."; return }
+    $remote = $true
+    foreach ($g in (Get-Settings).Games) { if ($g.Path.ToLower() -eq $Dir.ToLower()) { $remote = $g.Remote } }
+    $a = "-NoProfile -ExecutionPolicy Bypass -File `"$tool`" -ProjectDir `"$Dir`" -Name `"$(Get-SafeName $info.Name)`""
+    if (-not $remote) { $a += ' -NoRemoteControl' }
+    $r = Invoke-Quiet powershell $a 60
+    if ($r -and $r.Code -eq 0) { Show-Info ("Made a desktop shortcut:`n" + $r.Out.Trim()) }
+    else {
+        $why = ''
+        if ($r) { $why = ($r.Err + ' ' + $r.Out).Trim() }
+        Show-Info "The shortcut couldn't be made. $why"
+    }
+}
+
+function Add-GameFolder {
+    $d = New-Object System.Windows.Forms.FolderBrowserDialog
+    $d.Description = 'Choose a game folder made from the template (it has instructions.md and CLAUDE.md in it)'
+    $d.ShowNewFolderButton = $false
+    if ($d.ShowDialog($script:Form) -ne 'OK') { return }
+    $p = $d.SelectedPath.TrimEnd('\')
+    if (-not (Get-GameKind $p)) { Show-Info "That folder isn't a game made from the template. A game folder has instructions.md and CLAUDE.md in it.`n`n$p"; return }
+    Set-GameSetting $p 'Hidden' $false
+}
 
 function S([double]$n) { [int][Math]::Round($n * $script:Scale) }
 
@@ -974,6 +1381,122 @@ function Update-StartPage {
     Update-StudioLabel
 }
 
+function Show-Games {
+    if (-not $script:Form) { return }
+    $flow = $script:GamesFlow
+    $W = S 800
+    $s = Find-Games
+    $games = @($s.Games | Where-Object { -not $_.Hidden })
+    $blocked = @()
+    foreach ($k in 'git', 'claude', 'signin') {
+        $r = Get-Result $k
+        if ($r -and ($r.State -eq 'bad' -or $r.State -eq 'off')) { $blocked += $r.Name }
+    }
+    $flow.SuspendLayout()
+    foreach ($c in @($flow.Controls)) { $c.Dispose() }
+    $flow.Controls.Clear()
+    if ($blocked) {
+        $n = New-Label ('Finish these on page 1 before building: ' + ($blocked -join ', ') + '.') $W -Bold
+        $n.ForeColor = Get-StateColour 'bad'
+        $flow.Controls.Add($n)
+    }
+    if (-not $games) {
+        $flow.Controls.Add((New-Label 'No games yet. Start one on page 2. Games you made before can be added with Add a game folder.' $W))
+    }
+    # games waiting for you first, then the others by name; unfinished and missing folders last
+    $items = @(foreach ($g in $games) {
+        $info = Get-GameInfo $g.Path
+        $rank = 3
+        if ($info.Kind -eq 'unfinished') { $rank = 2 }
+        if ($info.Kind -eq 'game') { $rank = 1 }
+        if ($info.Waiting) { $rank = 0 }
+        [pscustomobject]@{ G = $g; I = $info; Rank = $rank; Name = $info.Name }
+    }) | Sort-Object Rank, Name
+    foreach ($it in $items) {
+        $g = $it.G
+        $i = $it.I
+        # the game's icon from Roblox, or the app's block icon until the game is saved to Roblox and has one
+        $head = New-Flow 'LeftToRight'
+        $pic = New-Object System.Windows.Forms.PictureBox
+        $pic.Size = New-Object System.Drawing.Size((S 64), (S 64))
+        $pic.SizeMode = 'Zoom'
+        $pic.Margin = New-Object System.Windows.Forms.Padding((S 3), (S 3), (S 10), (S 3))
+        $placeId = $null
+        $img = $null
+        if ($i.Kind -eq 'game') {
+            $placeId = Get-GamePlaceId $i.Path
+            $img = Get-GameIcon $placeId -Fresh:$script:IconsFresh
+        }
+        if (-not $img) { $img = New-AppBitmap (S 64) }
+        $pic.Image = $img
+        $names = New-Flow
+        $names.Controls.Add((New-Label $i.Name ($W - (S 80)) -Bold -Size 12.5))
+        $names.Controls.Add((New-Label $i.Path ($W - (S 80))))
+        if ($i.Kind -eq 'game' -and -not $placeId) { $names.Controls.Add((New-Label 'Not saved to Roblox yet: its icon appears here after the first save.' ($W - (S 80)))) }
+        $head.Controls.Add($pic)
+        $head.Controls.Add($names)
+        $flow.Controls.Add($head)
+        if (-not $i.Kind) {
+            $l = New-Label "The folder isn't there any more, or isn't a game folder. If you moved it, use Add a game folder." $W
+            $l.ForeColor = Get-StateColour 'warn'
+            $flow.Controls.Add($l)
+        } elseif ($i.Kind -eq 'unfinished') {
+            $l = New-Label "Setup isn't finished yet. If Claude is still setting it up, let it finish. If setup stopped, delete this folder and start the game again on page 2." $W
+            $l.ForeColor = Get-StateColour 'warn'
+            $flow.Controls.Add($l)
+        } else {
+            if ($i.Waiting) {
+                $l = New-Label "Waiting for you: $($i.Next)" $W -Bold
+                $l.ForeColor = Get-StateColour 'warn'
+                $flow.Controls.Add($l)
+                $flow.Controls.Add((New-Label 'Press Keep building: Claude tells you what to do for this check.' $W))
+            } elseif ($i.Todo -eq 0 -and $i.Done -gt 0) {
+                $flow.Controls.Add((New-Label 'Every checklist item is done.' $W -Bold))
+            } elseif ($i.Next) {
+                $flow.Controls.Add((New-Label "Next: $($i.Next)" $W))
+            }
+            $bits = @()
+            if ($i.Done + $i.Todo -gt 0) { $bits += "$($i.Done) of $($i.Done + $i.Todo) checklist items done" }
+            if ($i.Saved) { $bits += "last saved $($i.Saved)" }
+            if ($bits) { $flow.Controls.Add((New-Label (($bits -join ', ') + '.') $W)) }
+            if ($i.Handoff) {
+                $flow.Controls.Add((New-Label 'The last session left unfinished work. Claude picks it up first when you press Keep building.' $W))
+            }
+        }
+        $row = New-Flow 'LeftToRight'
+        $row.WrapContents = $true
+        $row.MaximumSize = New-Object System.Drawing.Size($W, 0)
+        if ($i.Kind -eq 'game') {
+            $b = New-Button 'Keep building' (Act 'Keep building' 'game-build' $i.Path)
+            $b.Font = New-Object System.Drawing.Font($script:BaseFont.FontFamily, 10, [System.Drawing.FontStyle]::Bold)
+            $b.Enabled = (-not $blocked)
+            $row.Controls.Add($b)
+            $rc = New-Object System.Windows.Forms.CheckBox
+            $rc.Text = 'Remote Control'
+            $rc.AutoSize = $true
+            $rc.Checked = $g.Remote
+            $rc.Tag = $i.Path
+            $rc.Margin = New-Object System.Windows.Forms.Padding((S 6), (S 7), (S 6), 0)
+            $rc.Add_CheckedChanged({ param($sender, $e) Set-GameSetting $sender.Tag 'Remote' $sender.Checked })
+            $row.Controls.Add($rc)
+        }
+        if ($i.Kind) { $row.Controls.Add((New-Button 'Open folder' (Act 'Open folder' 'game-folder' $i.Path))) }
+        if ($i.Kind -eq 'game') { $row.Controls.Add((New-Button 'Move folder...' (Act 'Move folder' 'game-move' $i.Path))) }
+        if ($i.GitHub) { $row.Controls.Add((New-Button 'GitHub page' (Act 'GitHub page' 'game-github' $i.GitHub))) }
+        if ($i.Kind -eq 'game') { $row.Controls.Add((New-Button 'Make desktop shortcut' (Act 'Make desktop shortcut' 'game-shortcut' $i.Path))) }
+        $row.Controls.Add((New-Button 'Remove from list' (Act 'Remove from list' 'game-remove' $i.Path)))
+        $flow.Controls.Add($row)
+        $line = New-Object System.Windows.Forms.Label
+        $line.BorderStyle = 'Fixed3D'
+        $line.AutoSize = $false
+        $line.Height = 2
+        $line.Width = $W
+        $line.Margin = New-Object System.Windows.Forms.Padding((S 3), (S 10), (S 3), (S 10))
+        $flow.Controls.Add($line)
+    }
+    $flow.ResumeLayout()
+}
+
 function Test-GameFolder([string]$Text) {
     $t = "$Text".Trim().Trim('"')
     if (-not $t) { Show-Info 'Choose a folder for the game first.'; return $null }
@@ -1023,15 +1546,22 @@ function Start-Setup {
     $msg = "Claude will start in a new window and set up your game.`n`nGenre: $genre`n"
     if ($folder) { $msg += "Game folder: inside $folder`n" }
     $msg += "GitHub backup: $($yn[$script:GhCheck.Checked])`nDesktop shortcut: $($yn[$script:ScCheck.Checked])"
-    if ($script:ScCheck.Checked) { $msg += ", Remote Control: $($yn[$script:RcCheck.Checked])" }
+    $msg += "`nRemote Control: $($yn[$script:RcCheck.Checked])"
     if ($warn) { $msg += "`n`nNot ready yet:`n" + ($warn -join "`n") + "`n`nYou can still start. These are needed before the first build session." }
     $msg += "`n`nStart now?"
     if (-not (Confirm-Box 'Start making my game' $msg)) { return }
 
     $prompt = Get-SetupPrompt $genre $src $folder $script:GhCheck.Checked $script:ScCheck.Checked $script:RcCheck.Checked
+    # remember the games folder, so the new game shows up on the My games page, and the Remote Control choice
+    try {
+        $st = Get-Settings
+        if ($folder -and -not ($st.Parents | Where-Object { $_.ToLower() -eq $folder.ToLower() })) { $st.Parents += $folder }
+        $st.RemoteDefault = [bool]$script:RcCheck.Checked
+        Save-Settings $st
+    } catch {}
     $line = "/s /k `"title Claude - new Roblox game && cd /d `"$T`" && `"$claude`" `"$prompt`"`""
     Start-Process -FilePath (Join-Path $env:WINDIR 'System32\cmd.exe') -ArgumentList $line -WorkingDirectory $T
-    Show-Info "Claude is starting in a new window. Answer its questions there.`n`nThe first time, it asks whether you trust the folder (choose Yes) and whether to use the Roblox_Studio MCP server (choose Yes, not the option for all future servers).`n`nYou can close this window now."
+    Show-Info "Claude is starting in a new window. Answer its questions there.`n`nThe first time, it asks whether you trust the folder (choose Yes) and whether to use the Roblox_Studio MCP server (choose Yes, not the option for all future servers).`n`nWhen setup is done, the game appears on the My games page: press Keep building there to start building it."
 }
 
 function Show-Main {
@@ -1170,20 +1700,19 @@ function Show-Main {
     $flow.Controls.Add($script:GhCheck)
     $script:GhNote = New-Label '' $W
     $flow.Controls.Add($script:GhNote)
-    $script:ScCheck = New-Object System.Windows.Forms.CheckBox
-    $script:ScCheck.Text = 'Put a "Keep Building" shortcut for the game on my desktop'
-    $script:ScCheck.AutoSize = $true
-    $script:ScCheck.Checked = $true
-    $flow.Controls.Add($script:ScCheck)
-    $flow.Controls.Add((New-Label 'It opens Claude in the game folder and carries on with the next task. To ask Claude something instead, press Esc once it starts and type.' $W))
     $script:RcCheck = New-Object System.Windows.Forms.CheckBox
-    $script:RcCheck.Text = 'Turn on Remote Control in that shortcut'
+    $script:RcCheck.Text = 'Turn on Remote Control when Claude builds this game'
     $script:RcCheck.AutoSize = $true
-    $script:RcCheck.Checked = $true
+    $script:RcCheck.Checked = (Get-Settings).RemoteDefault
     $flow.Controls.Add($script:RcCheck)
     $flow.Controls.Add((New-Label ('Lets you answer Claude from the Claude app on your phone while it builds, so the build doesn''t sit waiting until you''re back. ' +
-        'Your PC must stay on with the Claude window open. Anyone signed in to your Claude account can watch and steer the session, so keep that account safe (page 3).') $W))
-    $script:ScCheck.Add_CheckedChanged({ $script:RcCheck.Enabled = $script:ScCheck.Checked })
+        'Your PC must stay on with the Claude window open. Anyone signed in to your Claude account can watch and steer the session, so keep that account safe (see Staying safe). You can change it later on the My games page.') $W))
+    $script:ScCheck = New-Object System.Windows.Forms.CheckBox
+    $script:ScCheck.Text = 'Also put a "Keep Building" shortcut for the game on my desktop'
+    $script:ScCheck.AutoSize = $true
+    $script:ScCheck.Checked = $false
+    $flow.Controls.Add($script:ScCheck)
+    $flow.Controls.Add((New-Label 'You don''t need it: the Keep building button on the My games page does the same. It opens Claude in the game folder and carries on with the next task.' $W))
 
     $flow.Controls.Add((New-Label '4. Before you start' $W -Bold -Size $H))
     $srow = New-Flow 'LeftToRight'
@@ -1196,16 +1725,43 @@ function Show-Main {
         'A Claude window opens. The first time, it may ask:' + "`n" +
         '   - Do you trust the files in this folder? Choose Yes.' + "`n" +
         '   - Use the Roblox_Studio MCP server? Choose Yes. Don''t choose the option for all future MCP servers.' + "`n" +
-        'Then answer Claude''s questions with the arrow keys and Enter, or type your own answer. Sometimes it asks "Do you want to proceed?" before a command: see page 3.') $W))
+        'Then answer Claude''s questions with the arrow keys and Enter, or type your own answer. Sometimes it asks "Do you want to proceed?" before a command: see Staying safe.') $W))
     $script:StartButton = New-Button 'Start making my game'
     $script:StartButton.Font = New-Object System.Drawing.Font($script:BaseFont.FontFamily, 12, [System.Drawing.FontStyle]::Bold)
     $script:StartButton.Margin = New-Object System.Windows.Forms.Padding((S 3), (S 14), (S 3), (S 14))
     $script:StartButton.Add_Click({ try { Start-Setup } catch { Show-Info "Something went wrong: $($_.Exception.Message)" 'Error' } })
     $flow.Controls.Add($script:StartButton)
 
-    # page 3: safety
+    # page 3: my games
+    $pg = New-Object System.Windows.Forms.TabPage
+    $pg.Text = '3. My games'
+    $pg.Padding = New-Object System.Windows.Forms.Padding((S 10))
+    $lg = New-Object System.Windows.Forms.TableLayoutPanel
+    $lg.Dock = 'Fill'
+    $lg.ColumnCount = 1
+    $lg.RowCount = 2
+    [void]$lg.RowStyles.Add((New-Object System.Windows.Forms.RowStyle('AutoSize')))
+    [void]$lg.RowStyles.Add((New-Object System.Windows.Forms.RowStyle('Percent', 100)))
+    $top = New-Flow
+    $top.Controls.Add((New-Label ('Every game you made from the template. Keep building opens Claude in the game''s folder and carries on with the next task, ' +
+        'the same as a game''s Keep Building shortcut. "Waiting for you" means the next item is a check only you can do, such as playing the game for the fun check.') $W))
+    $gbar = New-Flow 'LeftToRight'
+    $gbar.Controls.Add((New-Button 'Refresh' (Act 'Refresh' 'games-refresh')))
+    $gbar.Controls.Add((New-Button 'Add a game folder...' (Act 'Add a game folder' 'games-add')))
+    $top.Controls.Add($gbar)
+    $top.Margin = New-Object System.Windows.Forms.Padding(0, 0, 0, (S 10))
+    $lg.Controls.Add($top, 0, 0)
+    $gscroll2 = New-Object System.Windows.Forms.Panel
+    $gscroll2.Dock = 'Fill'
+    $gscroll2.AutoScroll = $true
+    $script:GamesFlow = New-Flow
+    $gscroll2.Controls.Add($script:GamesFlow)
+    $lg.Controls.Add($gscroll2, 0, 1)
+    $pg.Controls.Add($lg)
+
+    # page 4: safety
     $p3 = New-Object System.Windows.Forms.TabPage
-    $p3.Text = '3. Staying safe'
+    $p3.Text = '4. Staying safe'
     $p3.Padding = New-Object System.Windows.Forms.Padding((S 10))
     $scroll3 = New-Object System.Windows.Forms.Panel
     $scroll3.Dock = 'Fill'
@@ -1234,7 +1790,8 @@ function Show-Main {
         @('Where the files come from', @(
             "This window downloads the template with git from the official page only: $RepoUrl. Get Roblox Game Maker itself only from that page too. The template lets Claude run some commands and use Studio without asking each time, so a changed copy from somewhere else (a video, a Discord link, a ""fixed"" version) could run things on your PC that you never agreed to.",
             'Claude sometimes takes pictures of the whole screen to check Studio. Close or minimise private things (emails, bank pages, chats) while it works.',
-            'Keep a GitHub backup private: it holds your game''s server scripts, which cheaters could study.'))
+            'Keep a GitHub backup private: it holds your game''s server scripts, which cheaters could study.',
+            'The My games page gets each game''s icon from Roblox''s public picture service. It sends only the game''s place id, and accepts pictures only from Roblox''s own image servers.'))
     )
     foreach ($sec in $safety) {
         $f3.Controls.Add((New-Label $sec[0] $W -Bold -Size $H))
@@ -1243,12 +1800,23 @@ function Show-Main {
 
     $tabs.TabPages.Add($p1)
     $tabs.TabPages.Add($p2)
+    $tabs.TabPages.Add($pg)
     $tabs.TabPages.Add($p3)
-    $tabs.Add_SelectedIndexChanged({ if ($script:Tabs.SelectedIndex -eq 1) { Update-StudioLabel } })
+    $tabs.Add_SelectedIndexChanged({
+        if ($script:Tabs.SelectedIndex -eq 1) { Update-StudioLabel }
+        if ($script:Tabs.SelectedIndex -eq 2 -and -not $script:Busy) { Show-Games }
+    })
     $form.Controls.Add($tabs)
     $form.Controls.Add($status)
     $script:Form = $form
-    $form.Add_Shown({ Invoke-Checks })
+    $form.Add_Shown({
+        Invoke-Checks
+        Show-Games
+        # with games already made and nothing to fix, open on My games
+        $any = @((Get-Settings).Games | Where-Object { -not $_.Hidden }).Count
+        $need = @($script:Results | Where-Object { -not $_.Optional -and ($_.State -eq 'bad' -or $_.State -eq 'off') }).Count
+        if ($any -gt 0 -and $need -eq 0) { $script:Tabs.SelectedIndex = 2 }
+    })
     $form.Add_FormClosing({
         param($s, $e)
         if ($script:Busy) { $e.Cancel = $true; $script:StatusLabel.Text = 'Please wait: something is still running (close its window first).' }

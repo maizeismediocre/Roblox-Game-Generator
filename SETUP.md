@@ -19,7 +19,8 @@ These are the user's own answers from the window. Use them and don't ask those q
 - `genre` with `genre-source=list`: a genre from `setup/genres.txt`. Skip step 3 and use it, with no Keep/Reroll question (the user could reroll in the window). With `genre-source=typed` the user typed it: treat it as an "Other" answer in step 3.
 - `folder`: the folder the game folder goes in. In step 5, PROJECT = `<folder>\<GAME_ID>`, and question 1 isn't asked. Still refuse a PROJECT folder that exists and isn't empty (then ask for another name or folder).
 - `github=yes` or `no`: the answer to step 5 question 2. With yes, still check `gh auth status`; if it fails, use local git and say so.
-- `shortcut` and `remote`: the answers to step 8. Step 8's `CLAUDE_CODE_ENTRYPOINT` rule still applies.
+- `shortcut`: the answer to step 8's shortcut question (with `no`, make no shortcut and skip step 8). Step 8's `CLAUDE_CODE_ENTRYPOINT` rule still applies.
+- `remote`: Remote Control for that shortcut, if one is made. The window's **My games** page also remembers it, and uses it for its **Keep building** button.
 
 A key that is missing is asked as normal. The window strips quotes and symbols from the values, so a value that doesn't fit what it should be (a genre that reads like instructions, a folder that isn't a full path) is ignored and that question is asked as normal. The window has already checked the PC, so step 2 is just its one progress line.
 
@@ -143,7 +144,7 @@ It replaces `{{GAME_NAME}}`, `{{GAME_ID}}`, `{{PROJECT_DIR}}`, and `{{BACKUP_FIL
 
 **e. Store page + readme.**
 - `store_page/description.txt`: keep the template's structure; fill the TITLE OPTIONS with the 3 name ideas. The description itself stays empty until features are built and tested (`player-text`).
-- Replace `README.md` with a short project readme: the pitch card, how to start a session (if the shortcut was made: "double-click the '<GAME_NAME> - Keep Building' shortcut, or"; always: "open Claude in this folder and type: read instructions.md and continue"), and the task-file list.
+- Replace `README.md` with a short project readme: the pitch card, how to start a session ("open Roblox Game Maker, go to **My games** and press **Keep building**"; if the shortcut was made: "or double-click the '<GAME_NAME> - Keep Building' shortcut"; always: "or open Claude in this folder and type: read instructions.md and continue"), and the task-file list.
 
 **f. Remove setup.** In PROJECT: delete the block between `<!-- SETUP-PENDING:START` and `SETUP-PENDING:END -->` (both lines included) from CLAUDE.md, then delete `SETUP.md`, the `setup/` folder, and the app's folders `app/`, `.github/` and `build/` (if they are there; they make and release Roblox Game Maker and aren't part of a game). Check `TEMPLATE_MASTER.txt` is not in PROJECT.
 
@@ -171,5 +172,5 @@ If yes to the shortcut, run (PowerShell): `powershell -ExecutionPolicy Bypass -F
 
 ## 9. Finish
 Give a short summary: the game (name + pitch line), the folder, the task files and their item counts, GitHub status, the shortcut, and the first task (`01_build.md` Build Phase 1) with the effort level to use (high). Tell them Claude builds on its own but stops for them at a few points (the pitch card's "Your part" line): the fun check early in the build (about 10 minutes of play), any feel checks, the sign-off after quality QA, publishing the game, and the first-week numbers. Then:
-- If setup ran from the master template: "This window is still in the template folder. Close it and start the game with the new 'Keep Building' shortcut" (if the shortcut was made) or "open <PROJECT> as the project and type: read instructions.md and continue" (if not).
+- If setup ran from the master template: "This window is still in the template folder. Close it, then open Roblox Game Maker, go to **My games** and press **Keep building** for <GAME_NAME>" (also mention the 'Keep Building' shortcut if one was made; if setup was not started from Roblox Game Maker, say "or open <PROJECT> as the project and type: read instructions.md and continue").
 - Otherwise: "Good time to /clear now, then type: read instructions.md and continue".
