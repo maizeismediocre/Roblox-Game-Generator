@@ -1,4 +1,4 @@
-// Roblox Game Maker.exe: a small launcher that runs app/RobloxGameMaker.ps1 (the whole app) inside itself,
+// RobloxGameMaker.exe: a small launcher that runs app/RobloxGameMaker.ps1 (the whole app) inside itself,
 // using the PowerShell that comes with Windows. It has no other code of its own.
 //
 // Which copy of the script it runs:
@@ -7,8 +7,8 @@
 //   2. otherwise the copy built into this exe (the first run, before the template is downloaded).
 //
 // Built by app/build.ps1 with the C# compiler that comes with Windows (.NET Framework 4), so C# 5 only.
-//   Roblox Game Maker.exe                       opens the window
-//   Roblox Game Maker.exe --selftest <file>     runs the checks without a window and writes them to <file>
+//   RobloxGameMaker.exe                         opens the window
+//   RobloxGameMaker.exe --selftest <file>       runs the checks without a window and writes them to <file>
 using System;
 using System.IO;
 using System.Reflection;

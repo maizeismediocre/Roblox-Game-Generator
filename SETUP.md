@@ -2,7 +2,7 @@
 
 The user has asked you to read this file. Run the setup below from start to finish. It turns this template into a ready-to-build Roblox game project: pick a genre, generate an original game idea, write the task files, write `instructions.md`, delete the setup files, and offer a desktop shortcut.
 
-Most users start here from **Roblox Game Maker** (`Roblox Game Maker.exe` from the GitHub Releases page; its code is `app/RobloxGameMaker.ps1`). It has already checked the PC, downloaded this template into `%LOCALAPPDATA%\Roblox Game Maker\template` with git, helped the user sign in to Claude, and asked some of the questions below. See step 0.
+Most users start here from **Roblox Game Maker** (`RobloxGameMaker.exe` from the GitHub Releases page; its code is `app/RobloxGameMaker.ps1`). It has already checked the PC, downloaded this template into `%LOCALAPPDATA%\Roblox Game Maker\template` with git, helped the user sign in to Claude, and asked some of the questions below. See step 0.
 
 ## Rules while setting up
 - The user may be a total beginner. Plain, friendly English; short progress lines; no jargon without a few words explaining it.

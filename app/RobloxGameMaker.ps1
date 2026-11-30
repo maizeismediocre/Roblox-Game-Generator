@@ -1,5 +1,5 @@
 # Roblox Game Maker: the setup window for the Roblox game template.
-# This is the whole app. "Roblox Game Maker.exe" (from the GitHub Releases page) is a small launcher
+# This is the whole app. RobloxGameMaker.exe (from the GitHub Releases page) is a small launcher
 # (app/Launcher.cs) that runs this script inside itself; app/build.ps1 builds it, and the GitHub Actions
 # workflow .github/workflows/release.yml builds it from this repo for every release.
 # Once the template is downloaded, the exe runs the copy of this script inside the template, so updating the

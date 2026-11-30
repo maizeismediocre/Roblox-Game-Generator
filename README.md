@@ -29,8 +29,8 @@ You don't need to know how to code. You do need a Windows PC, a Roblox account a
 
 ### The quick way: Roblox Game Maker
 1. **Roblox Studio:** if it isn't installed yet, install it from https://create.roblox.com/docs/studio/setup and sign in with your Roblox account (no account yet? make one at https://www.roblox.com/account/signupredir). The window can't install Studio for you.
-2. **Download Roblox Game Maker:** go to https://github.com/maizeismediocre/Roblox-Game-Generator/releases/latest and click **Roblox Game Maker.exe** under **Assets**. Only download it from this page. The template lets Claude run some commands and use Studio without asking you each time, so a changed copy from somewhere else (a video, a Discord link, a "fixed" version) could run things on your PC that you never agreed to. You don't download the template itself: the window does that.
-3. **Open it:** double-click `Roblox Game Maker.exe` in your **Downloads** folder. Windows shows **"Windows protected your PC"**, because the app isn't signed with a paid-for certificate: click **More info**, then **Run anyway**. (If your browser asks whether to keep the file, choose **Keep**.)
+2. **Download Roblox Game Maker:** go to https://github.com/maizeismediocre/Roblox-Game-Generator/releases/latest and click **RobloxGameMaker.exe** under **Assets**. Only download it from this page. The template lets Claude run some commands and use Studio without asking you each time, so a changed copy from somewhere else (a video, a Discord link, a "fixed" version) could run things on your PC that you never agreed to. You don't download the template itself: the window does that.
+3. **Open it:** double-click `RobloxGameMaker.exe` in your **Downloads** folder. Windows shows **"Windows protected your PC"**, because the app isn't signed with a paid-for certificate: click **More info**, then **Run anyway**. (If your browser asks whether to keep the file, choose **Keep**.)
 
    Only do this for the file from the page above. GitHub builds the exe from this repo's code, and the app itself is `app/RobloxGameMaker.ps1`, which you can read. The release page explains how to check the download's checksum. Only one Roblox Game Maker window opens at a time; you make every game from it, one after another.
 4. **Page 1, "Check this PC":** work from the top down. Green ticks are ready. Everything else has a button next to it:
@@ -209,7 +209,7 @@ Claude Pro/Max plans have usage limits. If Claude says you've hit your limit, it
 | Path | What it is |
 |------|------------|
 | `app/` | Roblox Game Maker, the setup window: `RobloxGameMaker.ps1` is the app (checks the PC, installs what's missing after asking, downloads and updates the template, helps with signing in, starts Claude on `SETUP.md` with your choices). `Launcher.cs` is the small exe that runs it, `build.ps1` builds the exe into `build/`, and `RELEASE_NOTES.md` goes on each release. Not copied into game folders |
-| `.github/workflows/release.yml` | Builds `Roblox Game Maker.exe` and publishes it on the Releases page when a version tag (e.g. `v1.0.0`) is pushed |
+| `.github/workflows/release.yml` | Builds `RobloxGameMaker.exe` and publishes it on the Releases page when a version tag (e.g. `v1.0.0`) is pushed |
 | `SETUP.md` | The first-run setup Claude follows (deleted from the game copy when done) |
 | `setup/` | Genre list, the genre guide (`genre_guide.md`: one profile per genre, with `check_genres.py` to check the two files agree), the task-file and instructions templates, the placeholder filler |
 | `CLAUDE.md` | The rules Claude follows in every session |

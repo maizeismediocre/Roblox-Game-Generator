@@ -1,4 +1,4 @@
-# Builds "Roblox Game Maker.exe" and SHA256SUMS.txt into build\ from app\Launcher.cs and app\RobloxGameMaker.ps1.
+# Builds RobloxGameMaker.exe and SHA256SUMS.txt into build\ from app\Launcher.cs and app\RobloxGameMaker.ps1.
 # Uses only what comes with Windows: Windows PowerShell 5.1 and the .NET Framework 4 C# compiler (csc.exe).
 # The GitHub Actions workflow (.github/workflows/release.yml) runs this for every release.
 # Usage, from the template folder:
@@ -25,7 +25,7 @@ $script = Join-Path $app 'RobloxGameMaker.ps1'
 $launcher = Join-Path $app 'Launcher.cs'
 $ico = Join-Path $out 'app.ico'
 $info = Join-Path $out 'BuildInfo.cs'
-$exe = Join-Path $out 'Roblox Game Maker.exe'
+$exe = Join-Path $out 'RobloxGameMaker.exe'   # no spaces: GitHub turns spaces in release file names into dots
 
 # the icon is drawn by the app itself, so the exe and the window always match
 $ps = Join-Path $env:WINDIR 'System32\WindowsPowerShell\v1.0\powershell.exe'
@@ -39,7 +39,7 @@ if ($LASTEXITCODE -or -not (Test-Path -LiteralPath $ico)) { throw 'Writing the i
 if ($LASTEXITCODE) { throw "The C# compiler failed (exit code $LASTEXITCODE)." }
 
 $hash = (Get-FileHash -LiteralPath $exe -Algorithm SHA256).Hash.ToLower()
-[IO.File]::WriteAllText((Join-Path $out 'SHA256SUMS.txt'), "$hash  Roblox Game Maker.exe`n", (New-Object Text.UTF8Encoding($false)))
+[IO.File]::WriteAllText((Join-Path $out 'SHA256SUMS.txt'), "$hash  RobloxGameMaker.exe`n", (New-Object Text.UTF8Encoding($false)))
 Remove-Item -LiteralPath $info
 "Built $exe (version $v4)"
 "SHA256 $hash"
