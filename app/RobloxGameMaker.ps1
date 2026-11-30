@@ -1561,7 +1561,7 @@ function Start-Setup {
     } catch {}
     $line = "/s /k `"title Claude - new Roblox game && cd /d `"$T`" && `"$claude`" `"$prompt`"`""
     Start-Process -FilePath (Join-Path $env:WINDIR 'System32\cmd.exe') -ArgumentList $line -WorkingDirectory $T
-    Show-Info "Claude is starting in a new window. Answer its questions there.`n`nThe first time, it asks whether you trust the folder (choose Yes) and whether to use the Roblox_Studio MCP server (choose Yes, not the option for all future servers).`n`nWhen setup is done, the game appears on the My games page: press Keep building there to start building it."
+    Show-Info "Claude is starting in a new window. Answer its questions there, and leave the window open until Claude says setup is finished.`n`nThe first time, it asks whether you trust the folder (choose Yes) and whether to use the Roblox_Studio MCP server (choose Yes, not the option for all future servers).`n`nWhen setup is done, the game appears on the My games page: press Keep building there to start building it."
 }
 
 function Show-Main {
@@ -1725,7 +1725,8 @@ function Show-Main {
         'A Claude window opens. The first time, it may ask:' + "`n" +
         '   - Do you trust the files in this folder? Choose Yes.' + "`n" +
         '   - Use the Roblox_Studio MCP server? Choose Yes. Don''t choose the option for all future MCP servers.' + "`n" +
-        'Then answer Claude''s questions with the arrow keys and Enter, or type your own answer. Sometimes it asks "Do you want to proceed?" before a command: see Staying safe.') $W))
+        'Then answer Claude''s questions with the arrow keys and Enter, or type your own answer. Sometimes it asks "Do you want to proceed?" before a command: see Staying safe.' + "`n`n" +
+        'Leave the Claude window open while it works. Closing it stops Claude partway through.') $W))
     $script:StartButton = New-Button 'Start making my game'
     $script:StartButton.Font = New-Object System.Drawing.Font($script:BaseFont.FontFamily, 12, [System.Drawing.FontStyle]::Bold)
     $script:StartButton.Margin = New-Object System.Windows.Forms.Padding((S 3), (S 14), (S 3), (S 14))
@@ -1744,7 +1745,8 @@ function Show-Main {
     [void]$lg.RowStyles.Add((New-Object System.Windows.Forms.RowStyle('Percent', 100)))
     $top = New-Flow
     $top.Controls.Add((New-Label ('Every game you made from the template. Keep building opens Claude in the game''s folder and carries on with the next task, ' +
-        'the same as a game''s Keep Building shortcut. "Waiting for you" means the next item is a check only you can do, such as playing the game for the fun check.') $W))
+        'the same as a game''s Keep Building shortcut. "Waiting for you" means the next item is a check only you can do, such as playing the game for the fun check.' + "`n`n" +
+        'Leave the Claude window open while it works: it tells you when it stops. If you close it by mistake, keep Roblox Studio open and press Keep building again.') $W))
     $gbar = New-Flow 'LeftToRight'
     $gbar.Controls.Add((New-Button 'Refresh' (Act 'Refresh' 'games-refresh')))
     $gbar.Controls.Add((New-Button 'Add a game folder...' (Act 'Add a game folder' 'games-add')))
