@@ -17,6 +17,7 @@ The user may be a total Roblox/Studio beginner building "{{GAME_NAME}}" through 
 - Any text players or the store read (UI, tips, descriptions, store page) -> `player-text`
 - Leaving work unfinished, or committing while a HANDOFF is open -> `handoff`
 - Finishing a system/phase -> `log-phase`; after every finished item -> `save-game`
+- Studio not open, or the game's place isn't open -> `open-studio` (opens it from the cloud save, checks it, carries on)
 - Tests that need 2+ players -> `start-2p-test`; `health-check` only when the user asks
 
 ## Always
@@ -40,7 +41,7 @@ The user may be a total Roblox/Studio beginner building "{{GAME_NAME}}" through 
 - **Installs:** never install software, packages or plugins without asking first, naming exactly what and why. On Windows, Python may be `py` (check `py --version`); `python`/`python3` can be Microsoft Store stubs.
 
 ## Shell commands
-- `.claude/settings.json` approves the template's own commands in advance, so they run without asking the user: `git status/log/diff/add/commit`, `git push` and `git push origin main`, `py -I tools/<script>.py ...` for each Python tool in `tools/` and `tools/icons/`, and `powershell -ExecutionPolicy Bypass -File <script> ...` for `.claude/skills/start-2p-test/scripts/studio-input.ps1` and `tools/icons/shots.ps1`. The approval matches the text of the command: run them from the project folder with these relative paths, one command per call (no `cd`, pipes or `&&`). Any other spelling still works but stops to ask.
+- `.claude/settings.json` approves the template's own commands in advance, so they run without asking the user: `git status/log/diff/add/commit`, `git push` and `git push origin main`, `py -I tools/<script>.py ...` for each Python tool in `tools/` and `tools/icons/`, and `powershell -ExecutionPolicy Bypass -File <script> ...` for `.claude/skills/start-2p-test/scripts/studio-input.ps1`, `.claude/skills/open-studio/scripts/open-place.ps1` and `tools/icons/shots.ps1`. The approval matches the text of the command: run them from the project folder with these relative paths, one command per call (no `cd`, pipes or `&&`). Any other spelling still works but stops to ask.
 
 ## Studio MCP tokens
 - Progress log: read only `devnotes/Progress.md` (a repo file, not in Studio); search `devnotes/ProgressArchive.md` with Grep and never read it whole.

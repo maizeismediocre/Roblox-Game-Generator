@@ -46,6 +46,7 @@
       "PowerShell(py -I tools/icons/colour.py *)",
       "PowerShell(py -I tools/icons/sheet.py *)",
       "PowerShell(powershell -ExecutionPolicy Bypass -File .claude/skills/start-2p-test/scripts/studio-input.ps1 *)",
+      "PowerShell(powershell -ExecutionPolicy Bypass -File .claude/skills/open-studio/scripts/open-place.ps1 *)",
       "PowerShell(powershell -ExecutionPolicy Bypass -File tools/icons/shots.ps1 *)"
     ],
     "ask": [

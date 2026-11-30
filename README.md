@@ -76,7 +76,7 @@ Useful to know: you **start** Claude by typing `claude` in PowerShell, and **clo
    ```
    Test-Path "$env:LOCALAPPDATA\Roblox\mcp.bat"
    ```
-Roblox sometimes moves menus. If yours look different, follow the current steps in Roblox's guide (link above). You only do this once: after this, the template's `.mcp.json` file connects Claude to Studio by itself every time you start Claude in a game folder (as long as Studio is open).
+Roblox sometimes moves menus. If yours look different, follow the current steps in Roblox's guide (link above). You only do this once: after this, the template's `.mcp.json` file connects Claude to Studio by itself every time you start Claude in a game folder. Once your game has been saved to Roblox, Claude opens it in Studio itself if Studio isn't open.
 
 ### 5. Download this template
 1. Go to https://github.com/maizeismediocre/Roblox-Game-Generator, click the green **Code** button, then **Download ZIP**. Only use a copy from this link. The template's settings let Claude use Studio without asking first, so a changed copy from somewhere else (a video, a Discord link, a "fixed" version) could run things on your PC that you never agreed to.
@@ -143,15 +143,15 @@ Already have an older Python? Install 3.14 as well; the old one can stay. `py` u
 - **To stop Claude** in the middle of something, press **Esc**. Type a message to tell it what to do next.
 
 ### Every session after that
-1. Open Roblox Studio with your game: from Studio's start page (**Recent** or **My Games**), or **File > Open from Roblox**.
-2. Then double-click **<Game> - Keep Building** (or open the game folder in PowerShell, type `claude`, then `read instructions.md and continue`).
+1. Double-click **<Game> - Keep Building**. If Studio isn't open, Claude opens your game in it by itself from the cloud save (the `open-studio` skill), checks the right place opened, and carries on. You can still open it yourself first if you like: from Studio's start page (**Recent** or **My Games**), or **File > Open from Roblox**.
+2. That's it: Claude starts on its own (or open the game folder in PowerShell, type `claude`, then `read instructions.md and continue`).
 3. When Claude finishes a task file or a topic, it stops and says "Good time to /clear now". Type `/clear` and press Enter. This wipes Claude's short-term memory of the conversation so the next task starts fresh (your game and its progress are saved, so nothing is lost). Then type `continue` and press Enter.
    - You only need the one word because of a hook in the template (`.claude/settings.json`): straight after `/clear`, it tells Claude to read `instructions.md`, check for unfinished work and start the next task. It does the same when Claude squeezes a long conversation down by itself.
    - Claude can't start on its own after `/clear`: it always waits for you to type something. Anything short works (`continue`, `go`, `carry on`).
    - Or close the window and use the shortcut again.
 
 ### Usage limits
-Claude Pro/Max plans have usage limits. If Claude says you've hit your limit, it tells you when it resets. Leave Studio and Claude open and, after the reset, type `continue`. If you closed everything, open Studio with the game and use the **Keep Building** shortcut: Claude saves its place in git as it goes and picks up where it left off.
+Claude Pro/Max plans have usage limits. If Claude says you've hit your limit, it tells you when it resets. Leave Studio and Claude open and, after the reset, type `continue`. If you closed everything, use the **Keep Building** shortcut (Claude opens Studio with the game itself): Claude saves its place in git as it goes and picks up where it left off.
 
 ---
 
@@ -162,6 +162,7 @@ Claude Pro/Max plans have usage limits. If Claude says you've hit your limit, it
 | `git` is "not recognized" | Close and reopen PowerShell after installing Git. If it still fails, run the Git installer again (Part 1, step 2). |
 | `py` is "not recognized", or Claude says Python is missing or too old | Install Python 3.14 (Part 1, step 6), then close and reopen PowerShell and start Claude again. |
 | Claude says it can't log in, or your plan doesn't include Claude Code | Claude Code needs a Pro or Max plan. Type `/login` in Claude to sign in again. |
+| Claude says it can't open Studio, or Studio is waiting for a sign-in | Sign in to Roblox Studio (it remembers you after that), then type `continue`. If Studio shows an auto-recovery message, Claude asks you before opening the recovered file, because it may have unsaved work that isn't in the cloud save. |
 | Claude says the Studio tools aren't connected | Studio must be open with a place, and its MCP server on (Part 1, step 4). If you opened Studio *after* Claude, type `/mcp` in Claude, pick **Roblox_Studio** and choose **Reconnect** (or type `/exit` and start Claude again). In Studio, **Assistant > ... > Settings > MCP Servers** shows a green light and "1 client connected" when Claude is connected. |
 | `mcp.bat` doesn't exist (the check says **False**) | Studio's MCP server isn't turned on yet (Part 1, step 4). |
 | PowerShell opened in the wrong folder | Close it and open the right folder in File Explorer first, then type `powershell` in its address bar. Setup must start in the template folder; game sessions must start in the game folder. |
@@ -179,8 +180,8 @@ Claude Pro/Max plans have usage limits. If Claude says you've hit your limit, it
 | `setup/` | Genre list, the genre guide (`genre_guide.md`: one profile per genre, with `check_genres.py` to check the two files agree), the task-file and instructions templates, the placeholder filler |
 | `CLAUDE.md` | The rules Claude follows in every session |
 | `.mcp.json` | Connects Claude to Roblox Studio's MCP server automatically |
-| `.claude/settings.json` | Auto-approves the Studio MCP server and its tools (except inserting Creator Store models, which asks you first), plus the template's own everyday commands: git status/log/diff/add/commit/push, the Python tools in `tools/`, and the script that clicks, types and takes screenshots for saves and tests (it refuses to click or type in anything except Roblox Studio). Blocks force-pushes. Has a hook that reminds Claude where it was after `/clear` (and after it compacts a long conversation), so typing `continue` is enough |
-| `.claude/skills/` | Step-by-step skills: save-game, model-qa, new-character, seasonal-event, model-photos, log-phase, handoff, health-check, start-2p-test, screen-capture, player-text, add-asset |
+| `.claude/settings.json` | Auto-approves the Studio MCP server and its tools (except inserting Creator Store models, which asks you first), plus the template's own everyday commands: git status/log/diff/add/commit/push, the Python tools in `tools/`, the script that clicks, types and takes screenshots for saves and tests (it refuses to click or type in anything except Roblox Studio), and the script that opens your game in Studio (it only starts Studio, never clicks or types). Blocks force-pushes. Has a hook that reminds Claude where it was after `/clear` (and after it compacts a long conversation), so typing `continue` is enough |
+| `.claude/skills/` | Step-by-step skills: save-game, model-qa, new-character, seasonal-event, model-photos, log-phase, handoff, health-check, start-2p-test, open-studio, screen-capture, player-text, add-asset |
 | `studio_tools/` | Studio tool modules (ModelKit: blocky model builder + quality checkers; SceneryScan) installed into the game in Build Phase 1 |
 | `tools/` | Picture tools (model cut-outs, store-page image editing, a font), `export_scripts.py` (copies the game's scripts into `src/` as text), `cloud_save_time.py` (checks a save reached Roblox) and `make-shortcuts.ps1` |
 | `devnotes/` | Claude's progress log: `Progress.md` (what is open now, including anything waiting for you) and `ProgressArchive.md` (finished work) |
