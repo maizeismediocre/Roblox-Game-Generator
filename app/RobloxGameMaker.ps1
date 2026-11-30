@@ -1712,7 +1712,7 @@ function Show-Main {
     $script:ScCheck.AutoSize = $true
     $script:ScCheck.Checked = $false
     $flow.Controls.Add($script:ScCheck)
-    $flow.Controls.Add((New-Label 'You don''t need it: the Keep building button on the My games page does the same. It opens Claude in the game folder and carries on with the next task.' $W))
+    $flow.Controls.Add((New-Label 'Handy if you''d rather start from your desktop. One double-click opens Claude in the game folder and carries on with the next task, without opening this app first. The Keep building button on the My games page does the same thing.' $W))
 
     $flow.Controls.Add((New-Label '4. Before you start' $W -Bold -Size $H))
     $srow = New-Flow 'LeftToRight'

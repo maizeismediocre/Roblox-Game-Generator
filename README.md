@@ -142,7 +142,7 @@ Already have an older Python? Install 3.14 as well; the old one can stay. `py` u
    - **Folder:** where your games go (e.g. Documents\Roblox Games). Each game gets its own folder inside it, named after the game. The template stays untouched, so you can reuse it for the next game.
    - **GitHub backup:** only available if you set up the GitHub extra on page 1.
    - **Remote Control:** see below. You can change it later on the **My games** page.
-   - **Desktop shortcut:** optional and off to start with. The **My games** page does the same job (see step 7).
+   - **Desktop shortcut:** optional and off to start with. It's handy if you'd rather start from your desktop without opening this window first. The **My games** page does the same job (see step 7).
 4. Press **Start making my game**. A Claude window opens in the template folder. The first time, Claude may ask:
    - **Do you trust the files in this folder?** Choose **Yes** (only for a template the window downloaded, or one from the link in Part 1, step 5).
    - **Allow the Roblox_Studio MCP server?** Choose **Yes**. Don't pick "use this and all future MCP servers": that would also allow any server added to the folder later without asking you.
