@@ -41,7 +41,7 @@ These lines are what make this game its genre. Rules for every phase:
 - Save with the `save-game` skill and commit after each phase.
 
 ## BUILD PHASE 1 — Foundations
-- First save: if this place has never been saved to Roblox, do the "First save" section of the `save-game` skill with me (it creates the game on my Roblox account), then turn on Game Settings > Security > "Enable Studio Access to API Services" (needed for DataStores in Studio tests).
+- First save: if this place has never been saved to Roblox, do the "First save" section of the `save-game` skill with me (it creates the game on my Roblox account), then turn on Game Settings > Security > "Enable Studio Access to API Services" (needed for DataStores in Studio tests), then give the Studio Assistant full access to this game (Assistant > ... > Settings > MCP Permissions; required: saving without clicks and picture uploads need it; `save-game` "First save" step 5).
 - Folder/module structure as above. Turn on StreamingEnabled.
 - `devnotes/Progress.md`: write the GAME CONCEPT in 3-5 lines and start the BUILD PHASES section.
 - Script copies: after the first save, run `py -I tools/export_scripts.py "{{BACKUP_FILE}}" src` (the `save-game` skill does this on every save). Count the scripts in the game with execute_luau (every Script, LocalScript and ModuleScript) and compare with the number it prints. Open two of the files in `src/` and compare them with the same scripts in Studio. If the export fails or the numbers differ, fix `tools/export_scripts.py` before going on (the `save-game` skill says what to do if it can't be fixed).
