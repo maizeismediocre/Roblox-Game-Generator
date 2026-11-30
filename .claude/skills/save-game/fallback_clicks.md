@@ -9,15 +9,21 @@ Tools: `.claude/skills/start-2p-test/scripts/studio-input.ps1`, run with the Pow
 - `-Text ''` fails (PowerShell drops the empty argument). To bring Studio to the front send a harmless key: `-Action keys -Text '{F15}' -Window 'Roblox Studio'`.
 - If Studio isn't maximised, menu positions shift: press `{ESC}`, maximise the window, then screenshot again.
 
-## First save (only once, for a brand-new place; it needs Studio's dialog, so it uses clicks)
-The place must exist on Roblox before DataStores work in Studio tests.
-1. Bring Studio to the front, screenshot, click **File**, screenshot, click **Save to Roblox**. A dialog opens to create a new experience.
-2. This dialog needs the user's choices (name, which account/group owns it). Fill in the name "{{GAME_NAME}}" and a one-line description from the README pitch, then ask the user to check the owner (the **Creator** box) and the two switches, and to click **Create**/**Save**. Tell them what the switches do and leave the choice to them: **Team Create** turns on collaboration and cloud autosave; **Data Sharing** lets Roblox use the experience's data to train its AI models unless it is switched off. Never change either switch yourself (give them click-by-click steps if they are new to Studio). Do NOT pick "Publish".
-3. Read the ids in execute_luau (Edit): `return game.PlaceId .. " " .. game.GameId`. Replace every `{{PLACE_ID}}` with the PlaceId in SKILL.md and in this file (Edit tool with replace_all, on these two files only).
-4. Turn on API access: ask the user to open **Home > Game Settings > Security**, switch on **Enable Studio Access to API Services**, and click **Save** (or do it with clicks, checking each step on a screenshot).
-5. **MCP permission (required, user 2026-11-30):** ask the user to give the Studio Assistant **full access** to this game: in Studio open the **Assistant** window, click **...** (top right) > **Settings** > **MCP Permissions**, and set this game to full access. Explain in plain words why it's needed: without it every save uses their mouse (and more of their Claude plan), and some skills may not work (the backup download in this skill; picture uploads with `upload_image` in `add-asset` and `model-photos`). It is set per game. Then test it: SKILL.md "2. Backup file". Write the result on the `Download permission:` line at the top of SKILL.md.
-6. Then do "2. Save to File" below with the dialog way, so the backup file exists (skip it if step 5's test already made the backup).
+## First save (only once, for a brand-new place: one stop for the user)
+The place must exist on Roblox before DataStores work in Studio tests. Three things here need the user, so ask for all three in ONE message and wait once: the user sits down for about two minutes, then the build runs on its own.
 
+1. **Open the dialog.** Bring Studio to the front, screenshot, click **File**, screenshot, click **Save to Roblox**. A dialog opens to create a new experience. Fill in the name "{{GAME_NAME}}" and a one-line description from the README pitch, then screenshot to check. Do NOT pick "Publish".
+2. **One message to the user**, then wait for them to say they're done. Number the steps, say why each is needed, and give exact click paths (more detail if they are new to Studio):
+   1. In the **Save to Roblox** window (already open, with the name filled in): check the **Creator** box shows the account or group that should own the game. Choose the two switches: **Team Create** (others can edit with you, and it autosaves to the cloud) and **Data Sharing** (Roblox uses the game's data to train its AI models unless it is switched off). Then click **Create** (or **Save**), not Publish.
+   2. **Home > Game Settings > Security:** turn on **Enable Studio Access to API Services** and click **Save**. Studio tests need it to save player data.
+   3. **Assistant** window > **...** (top right) > **Settings** > **MCP Permissions:** set this game to **Full access**. Without it every save uses their mouse (and more of their Claude plan), and the backup download and picture uploads (`upload_image` in `add-asset` and `model-photos`) don't work. Only the user can switch this on, and it is set per game.
+
+   End with: type **done** when all three are finished. Never change the switches or the permission yourself, and don't click in Studio while they work.
+3. **Check each step** (no clicks), then report one line per step. For a step that didn't work, repeat only that step's instructions and check it again.
+   - **Created:** in execute_luau (Edit): `return game.PlaceId .. " " .. game.GameId`. A PlaceId of 0 means the game wasn't created (the dialog is still open, or was cancelled): screenshot to see. Otherwise replace every `{{PLACE_ID}}` with the PlaceId in SKILL.md and in this file (Edit tool with replace_all, on these two files only).
+   - **API Services:** in execute_luau (Edit), a read that writes nothing: `local ok, err = pcall(function() return game:GetService("DataStoreService"):GetDataStore("SetupCheck"):GetAsync("check") end) return tostring(ok) .. " | " .. tostring(err)`. `true` means it is on. An error about Studio access to APIs means it is off. Any other answer: tell the user what it said. (This check is new: write down here what the answers looked like the first time it runs.)
+   - **Full access:** run SKILL.md "2. Backup file" (the download). If it works, the permission is on and the backup now exists. Write the result on the `Download permission:` line at the top of SKILL.md. If it is refused, ask the user to check MCP Permissions shows **Full access** for this game (**Custom** means one permission was changed: pick Full access again).
+4. If the backup download didn't work, do "2. Save to File" below with the dialog way, so the backup file exists.
 ## 1. Save to Roblox
 1. Bring Studio to the front (see above).
 2. Screenshot, then click **File** in the top-left of the menu bar.
