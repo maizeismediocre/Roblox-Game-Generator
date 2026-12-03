@@ -44,7 +44,7 @@ You don't need to know how to code. You do need a Windows PC, a Roblox account a
 5. When the top items are green, page 1 says **All set**. Optional items (Pillow and NumPy, GitHub backup) can be left for later.
 6. Have a look at page 4, **Staying safe**: signing in, API keys, Remote Control and the "Do you want to proceed?" question.
 
-If a step in the window doesn't work, do that step by hand below, then press **Check again**.
+If a step in the window doesn't work, do that step by hand below, then press **Check again**. To ask someone for help, press **Copy details** on page 1 and paste the result into your message: it lists what the window found, without your email address or Windows user name.
 
 ### Doing it by hand
 The window runs these same steps. You only need this part if one of them didn't work in the window.
@@ -176,7 +176,7 @@ Already have an older Python? Install 3.14 as well; the old one can stay. `py` u
 - **To stop Claude** in the middle of something, press **Esc**. Type a message to tell it what to do next.
 
 ### Every session after that
-1. Open **Roblox Game Maker** and press **Keep building** for your game on the **My games** page (it opens on that page once you have a game). The page also shows each game's icon from Roblox (after its first save), what's next, and **Waiting for you** when the next item is a check only you can do, such as the fun check. A game's **Keep Building** shortcut, if you made one, does the same. If Studio isn't open, Claude opens your game in it by itself from the cloud save (the `open-studio` skill), checks the right place opened, and carries on. You can still open it yourself first if you like: from Studio's start page (**Recent** or **My Games**), or **File > Open from Roblox**.
+1. Open **Roblox Game Maker** and press **Keep building** for your game on the **My games** page (it opens on that page once you have a game). The page also shows each game's icon from Roblox (after its first save), a bar showing how much of its checklist is done, what's next, and **Waiting for you** when the next item is a check only you can do, such as the fun check. A game's **Keep Building** shortcut, if you made one, does the same. If Studio isn't open, Claude opens your game in it by itself from the cloud save (the `open-studio` skill), checks the right place opened, and carries on. You can still open it yourself first if you like: from Studio's start page (**Recent** or **My Games**), or **File > Open from Roblox**.
 2. That's it: Claude starts on its own (or open the game folder in PowerShell, type `claude`, then `read instructions.md and continue`).
 3. When Claude finishes a task file or a topic, it stops and says "Good time to /clear now". Type `/clear` and press Enter. This wipes Claude's short-term memory of the conversation so the next task starts fresh (your game and its progress are saved, so nothing is lost). Then type `continue` and press Enter.
    - You only need the one word because of a hook in the template (`.claude/settings.json`): straight after `/clear`, it tells Claude to read `instructions.md`, check for unfinished work and start the next task. It does the same when Claude squeezes a long conversation down by itself.
@@ -232,7 +232,7 @@ Claude Pro/Max plans have usage limits. If Claude says you've hit your limit, it
 | `devnotes/` | Claude's progress log: `Progress.md` (what is open now, including anything waiting for you) and `ProgressArchive.md` (finished work) |
 | `src/` | Made in your game folder at the first save: a text copy of every script in the game, refreshed on each save, so the git history shows what changed in the code. The game doesn't read it |
 | `CREDITS.md` | Credits for outside assets whose licence asks for one (also shown in the game's Settings > Credits) |
-| `store_page/` | Where the store description, thumbnails and icons go |
+| `store_page/` | Where the store description, thumbnails and icons go. The **Store page** button on **My games** opens it |
 | `TEMPLATE_MASTER.txt` | Marks this folder as the master copy (setup copies instead of changing it) |
 
 ## How the work is organised

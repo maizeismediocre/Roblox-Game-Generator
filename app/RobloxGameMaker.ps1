@@ -1212,7 +1212,20 @@ function Invoke-Action($a) {
         }
         'game-build' { Start-Building $a.Arg; Show-Games }
         'game-folder' { Start-Process -FilePath (Join-Path $env:WINDIR 'explorer.exe') -ArgumentList "`"$($a.Arg)`"" }
+        'copy-details' {
+            [System.Windows.Forms.Clipboard]::SetText((Get-Diagnostics))
+            Show-Info "The results of page 1 are copied, ready to paste into a bug report or a message asking for help.`n`nThey leave out email addresses and your Windows user name, and never hold passwords or keys."
+        }
         'game-github' { Start-Process $a.Arg }
+        'game-store' {
+            # the store page folder, with the description picked out. Claude writes them as the game grows; they
+            # go on the game's Roblox page when it is published.
+            $d = Join-Path $a.Arg 'store_page'
+            $f = Join-Path $d 'description.txt'
+            $explorer = Join-Path $env:WINDIR 'explorer.exe'
+            if (Test-Path -LiteralPath $f) { Start-Process -FilePath $explorer -ArgumentList "/select,`"$f`"" }
+            else { Start-Process -FilePath $explorer -ArgumentList "`"$d`"" }
+        }
         'game-shortcut' { New-GameShortcut $a.Arg; Show-Games }
         'game-remove' {
             if (Confirm-Box 'Remove from the list' "Remove this game from the list?`n`n$($a.Arg)`n`nIts folder and files stay exactly as they are. You can add it back with Add a game folder.") {
@@ -1226,6 +1239,28 @@ function Invoke-Action($a) {
         'template-get' { Get-Template; Invoke-Checks }
         'update-all' { Update-All; Invoke-Checks }
     }
+}
+
+function Get-Diagnostics {
+    # page 1's results as plain text for a bug report, without email addresses or the Windows user name
+    $v = $null
+    if ($AppExe) { $v = Get-ExeVersion $InstalledExe; if (-not $v) { $v = Get-ExeVersion $AppExe } }
+    $ver = '(run from the script, not the exe)'
+    if ($v) { $ver = "version $(Format-AppVersion $v)" }
+    $os = [Environment]::OSVersion.Version
+    $lines = @("$AppName $ver", "Windows $($os.Major).$($os.Minor) build $($os.Build), PowerShell $($PSVersionTable.PSVersion)", '')
+    foreach ($r in $script:Results) {
+        $t = "[$($r.State)] $($r.Name): $($r.Detail)"
+        if ($r.Optional) { $t = "[$($r.State)] $($r.Name) (optional): $($r.Detail)" }
+        $lines += $t
+    }
+    $text = $lines -join "`r`n"
+    $text = [regex]::Replace($text, '[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}', '<email>')
+    foreach ($p in @($env:USERPROFILE, $env:LOCALAPPDATA, $env:APPDATA) | Sort-Object Length -Descending) {
+        if ($p) { $text = $text.Replace($p, '%' + @{ $env:USERPROFILE = 'USERPROFILE'; $env:LOCALAPPDATA = 'LOCALAPPDATA'; $env:APPDATA = 'APPDATA' }[$p] + '%') }
+    }
+    if ($env:USERNAME -and $env:USERNAME.Length -ge 3) { $text = [regex]::Replace($text, [regex]::Escape($env:USERNAME), '<user>', 'IgnoreCase') }
+    $text
 }
 
 function Invoke-ActionSafe($a) {
@@ -1908,8 +1943,10 @@ function Set-ControlTheme($c) {
     foreach ($st in 'ok', 'bad', 'warn', 'info') {
         if ($c.ForeColor.ToArgb() -eq (Get-StateColour $st (-not $dark)).ToArgb()) { $c.ForeColor = Get-StateColour $st; break }
     }
-    if ($c.Name -eq 'rgt-line') {
+    if ($c.Name -eq 'rgt-line' -or $c.Name -eq 'rgt-track') {
         $c.BackColor = $P.Border
+    } elseif ($c.Name -eq 'rgt-fill') {
+        $c.BackColor = Get-StateColour 'ok'
     } elseif ($c.Name -eq 'rgt-page') {
         $c.BackColor = $P.Page
     } elseif ($c.Name -eq 'rgt-nav') {
@@ -1984,6 +2021,23 @@ function Select-Page([int]$Index) {
     Update-Nav
     if ($Index -eq 1) { Update-StudioLabel }
     if ($Index -eq 2 -and -not $script:Busy) { Show-Games }
+}
+
+function New-ProgressBar([int]$Done, [int]$Total, [int]$Width) {
+    # a thin bar showing how much of a game's checklist is done
+    $track = New-Object System.Windows.Forms.Panel
+    $track.Name = 'rgt-track'
+    $track.Size = New-Object System.Drawing.Size($Width, (S 8))
+    $track.Margin = New-Object System.Windows.Forms.Padding((S 3), (S 6), (S 3), (S 3))
+    $track.BackColor = $script:Palette.Border
+    $fill = New-Object System.Windows.Forms.Panel
+    $fill.Name = 'rgt-fill'
+    $w = 0
+    if ($Total -gt 0) { $w = [int][Math]::Round($Width * [Math]::Min(1.0, $Done / $Total)) }
+    $fill.Size = New-Object System.Drawing.Size($w, (S 8))
+    $fill.BackColor = Get-StateColour 'ok'
+    $track.Controls.Add($fill)
+    $track
 }
 
 function New-Line([int]$Width) {
@@ -2184,6 +2238,7 @@ function Show-Games {
             } elseif ($i.Next) {
                 $flow.Controls.Add((New-Label "Next: $($i.Next)" $W))
             }
+            if ($i.Done + $i.Todo -gt 0) { $flow.Controls.Add((New-ProgressBar $i.Done ($i.Done + $i.Todo) (S 360))) }
             $bits = @()
             if ($i.Done + $i.Todo -gt 0) { $bits += "$($i.Done) of $($i.Done + $i.Todo) checklist items done" }
             if ($i.Saved) { $bits += "last saved $($i.Saved)" }
@@ -2212,6 +2267,9 @@ function Show-Games {
         if ($i.Kind) { $row.Controls.Add((New-Button 'Open folder' (Act 'Open folder' 'game-folder' $i.Path))) }
         if ($i.Kind -eq 'game') { $row.Controls.Add((New-Button 'Move folder...' (Act 'Move folder' 'game-move' $i.Path))) }
         if ($i.GitHub) { $row.Controls.Add((New-Button 'GitHub page' (Act 'GitHub page' 'game-github' $i.GitHub))) }
+        if ($i.Kind -eq 'game' -and (Test-Path -LiteralPath (Join-Path $i.Path 'store_page'))) {
+            $row.Controls.Add((New-Button 'Store page' (Act 'Store page' 'game-store' $i.Path)))
+        }
         if ($i.Kind -eq 'game') { $row.Controls.Add((New-Button 'Make desktop shortcut' (Act 'Make desktop shortcut' 'game-shortcut' $i.Path))) }
         $row.Controls.Add((New-Button 'Remove from list' (Act 'Remove from list' 'game-remove' $i.Path)))
         Set-RowCentred $row
@@ -2362,6 +2420,7 @@ function Show-Main {
     $script:Summary = New-Label '' (S 640) -Bold
     $script:Summary.Margin = New-Object System.Windows.Forms.Padding((S 10), 0, 0, 0)
     $bar.Controls.Add($again)
+    $bar.Controls.Add((New-Button 'Copy details' (Act 'Copy details' 'copy-details')))
     $bar.Controls.Add($script:Summary)
     Set-RowCentred $bar
     $l1.Controls.Add($bar, 0, 2)
