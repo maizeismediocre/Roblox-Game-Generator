@@ -83,6 +83,9 @@ $script:Busy = $false
 $script:Checking = $false
 $script:IconRound = 0
 $script:TextScale = 1.0
+# where one-click updates download from, and where the checked installer waits until it runs
+$script:ReleaseBase = "$RepoUrl/releases/download"
+$script:UpdateDir = Join-Path $env:TEMP 'Roblox Game Maker update'
 $script:Pages = @()
 $script:NavButtons = @()
 $script:PageIndex = 0
@@ -1049,17 +1052,54 @@ function Get-LatestAppVersion {
     # asking api.github.com, which allows only 60 checks an hour from one internet connection.
     $s = Get-WebStatus "$RepoUrl/releases/latest" 15
     $v = $null
-    if ($s.Location -match '/releases/tag/([^/?#]+)') { $v = ConvertTo-AppVersion ([Uri]::UnescapeDataString($Matches[1])) }
+    $tag = ''
+    if ($s.Location -match '/releases/tag/([^/?#]+)') {
+        $tag = [Uri]::UnescapeDataString($Matches[1])
+        $v = ConvertTo-AppVersion $tag
+    }
     $state = 'offline'
     if ($v) { $state = 'ok' } elseif ($s.Status -in 403, 429) { $state = 'busy' }
-    [pscustomobject]@{ State = $state; Version = $v }
+    [pscustomobject]@{ State = $state; Version = $v; Tag = $tag }
+}
+
+function Get-AppUpdate($Latest) {
+    # Downloads the newer exe from its release on the official Releases page and checks it: its SHA-256 must match
+    # the release's SHA256SUMS.txt and its version must be the release's. The path of the checked file in
+    # %TEMP%\Roblox Game Maker update, or $null if anything is wrong (Update-All then opens the Releases page).
+    if (-not $Latest -or -not $Latest.Version -or $Latest.Tag -notmatch '^[A-Za-z0-9._-]{1,40}$') { return $null }
+    $base = "$($script:ReleaseBase)/$($Latest.Tag)"
+    $sums = Get-WebBytes "$base/SHA256SUMS.txt" 30 65536
+    if (-not $sums) { return $null }
+    $want = $null
+    foreach ($line in ([Text.Encoding]::UTF8.GetString($sums) -split "`n")) {
+        if ($line -match '^\s*([0-9a-fA-F]{64})\s+\*?RobloxGameMaker\.exe\s*$') { $want = $Matches[1].ToLower() }
+    }
+    if (-not $want) { return $null }
+    $exe = Get-WebBytes "$base/RobloxGameMaker.exe" 180 33554432
+    if (-not $exe) { return $null }
+    $sha = [System.Security.Cryptography.SHA256]::Create()
+    $got = -join ($sha.ComputeHash($exe) | ForEach-Object { $_.ToString('x2') })
+    $sha.Dispose()
+    if ($got -ne $want) { return $null }
+    try {
+        New-Item -ItemType Directory -Force -Path $script:UpdateDir | Out-Null
+        $file = Join-Path $script:UpdateDir 'RobloxGameMaker.exe'
+        [IO.File]::WriteAllBytes($file, $exe)
+    } catch { return $null }
+    $v = Get-ExeVersion $file
+    if (-not $v -or (Format-AppVersion $v) -ne (Format-AppVersion $Latest.Version)) {
+        Remove-Item -LiteralPath $file -Force -ErrorAction SilentlyContinue
+        return $null
+    }
+    $file
 }
 
 function Update-All([switch]$Auto) {
     # One check for both parts of the app, with one question:
     # - the game template (CLAUDE.md, the skills and this window's script) is updated straight away with git;
-    # - a newer exe on the Releases page opens that page. Running the downloaded exe updates the installed copy
-    #   (Invoke-Installer).
+    # - a newer exe on the Releases page is downloaded and checked (Get-AppUpdate), then it runs as the installer
+    #   (Invoke-Installer: press Update) and this window closes so its file can be replaced. If the download or
+    #   the check fails, the Releases page opens with the steps instead.
     # With -Auto (the daily check) it says nothing unless something is new.
     $script:TemplateUpdated = $false
     Set-Busy $true 'Checking for updates...'
@@ -1102,7 +1142,7 @@ function Update-All([switch]$Auto) {
         if ($appNew) {
             $from = ''
             if ($have) { $from = " (you have $(Format-AppVersion $have))" }
-            $t += "`n- $AppName version $(Format-AppVersion $new)$from. This opens the official Releases page, where you download it."
+            $t += "`n- $AppName version $(Format-AppVersion $new)$from. It is downloaded from the official Releases page and checked, then its installer opens."
         }
         if ($blocked) { $t += "`n`n$blocked" }
         $t += "`n`nUpdate now?"
@@ -1122,9 +1162,16 @@ function Update-All([switch]$Auto) {
                 $done += "The game template update failed. $why"
             }
         }
+        $script:UpdateFile = $null
         if ($appNew) {
+            Set-Busy $true "Downloading $AppName $(Format-AppVersion $new)..."
+            $script:UpdateFile = Get-AppUpdate $latest
+        }
+        if ($script:UpdateFile) {
+            $done += "$AppName $(Format-AppVersion $new) is downloaded and checked. This window closes now and the installer opens: press Update. $AppName opens again when it has finished."
+        } elseif ($appNew) {
             Start-Process "$RepoUrl/releases/latest"
-            $done += "The Releases page is open. To finish updating ${AppName}:`n" +
+            $done += "The download didn't work, so the Releases page is open instead. To finish updating ${AppName}:`n" +
                 "1. Download RobloxGameMaker.exe.`n" +
                 "2. Close this window.`n" +
                 "3. Double-click the file you downloaded. If Windows shows 'Windows protected your PC', click More info, then Run anyway.`n" +
@@ -1135,6 +1182,13 @@ function Update-All([switch]$Auto) {
         }
         Show-Info ($done -join "`n`n")
     } finally { Set-Busy $false '' }
+    # after Set-Busy, or the window refuses to close
+    if ($script:UpdateFile) {
+        try {
+            Start-Process -FilePath $script:UpdateFile -WorkingDirectory $script:UpdateDir
+            $script:Form.Close()
+        } catch { Show-Info "The installer didn't open: $($_.Exception.Message)`n`nIt is here, ready to run: $($script:UpdateFile)" }
+    }
 }
 
 function Invoke-DailyUpdateCheck {
@@ -2862,6 +2916,11 @@ if ($SelfTest) { Invoke-SelfTest; return }
 if ($AppExe -and ([Environment]::GetCommandLineArgs() -contains '--uninstall')) { Invoke-Uninstall; return }
 # the exe in Downloads (or anywhere but its installed place) is only the installer
 if (Invoke-Installer) { return }
+# the installer a one-click update downloaded isn't needed once the installed copy runs (it may still be closing:
+# then it goes next time)
+if ($AppExe -and (Test-Inside $AppExe $InstalledExe) -and (Test-Path -LiteralPath $script:UpdateDir)) {
+    try { Remove-Item -LiteralPath $script:UpdateDir -Recurse -Force -ErrorAction Stop } catch {}
+}
 # an install from before the Start menu shortcut and the Settings > Apps entry gets them once
 if ($AppExe -and (Test-Inside $AppExe $InstalledExe) -and -not (Test-Path -LiteralPath $UninstallKey)) { try { Register-App } catch {} }
 # Only one window at a time: two could start two downloads into the same template folder, or two installs at once.
