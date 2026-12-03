@@ -1,5 +1,7 @@
 # Roblox game template (for Claude Code + Roblox Studio)
 
+Roblox Game Maker and this template are not made by or affiliated with Roblox Corporation.
+
 > **Disclaimer:** this guide is written for the **Claude Code terminal app (CLI)**, which Roblox Game Maker installs and starts for you. Using the Claude desktop app instead may not allow certain features this template relies on, such as the shortcut on your Windows desktop that starts Claude with a named Remote Control session and type the first message for you, and some typed commands. The normal chat in the Claude app can't build the game at all (it can't run the scripts, saves or git).
 
 A starter kit for making a Roblox game with Claude Code doing the building through the Roblox Studio MCP. Claude asks what genre you want (or rolls a random one you can reroll), invents an original game idea, writes a full step-by-step build plan for it, and then builds and tests the game in Studio task by task. It works on its own for hours at a time and stops for you at a few points: an early "is it fun?" check, a sign-off before the store pictures, publishing, and a look at the first week's player numbers. Games that depend on how the controls feel (racing, parkour, sports) get short controls checks too.

@@ -1,3 +1,5 @@
+Roblox Game Maker is not made by or affiliated with Roblox Corporation.
+
 ## How to use it
 1. Download **RobloxGameMaker.exe** below.
 2. Double-click it. Windows shows **"Windows protected your PC"** because the app isn't signed with a paid certificate: click **More info**, then **Run anyway**. Only do this for the file from this page.

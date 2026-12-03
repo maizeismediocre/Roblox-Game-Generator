@@ -2809,7 +2809,8 @@ function Show-Main {
     [void]$l1.RowStyles.Add((New-Object System.Windows.Forms.RowStyle('Percent', 100)))
     [void]$l1.RowStyles.Add((New-Object System.Windows.Forms.RowStyle('AutoSize')))
     $intro = New-Label ('These are the things the template needs. Green ones are ready. For anything else, use the button next to it, ' +
-        'then come back here. Installs ask you first and open their own window, so you can watch them.') $W
+        'then come back here. Installs ask you first and open their own window, so you can watch them. ' +
+        'Roblox Game Maker is not made by or affiliated with Roblox Corporation.') $W
     $intro.Margin = New-Object System.Windows.Forms.Padding((S 3), (S 3), (S 3), (S 12))
     $l1.Controls.Add($intro, 0, 0)
     $gscroll = New-Object System.Windows.Forms.Panel
