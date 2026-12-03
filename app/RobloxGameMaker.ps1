@@ -1217,6 +1217,7 @@ function Invoke-Action($a) {
             Show-Info "The results of page 1 are copied, ready to paste into a bug report or a message asking for help.`n`nThey leave out email addresses and your Windows user name, and never hold passwords or keys."
         }
         'game-github' { Start-Process $a.Arg }
+        'game-studio' { Open-GameInStudio $a.Arg }
         'game-store' {
             # the store page folder, with the description picked out. Claude writes them as the game grows; they
             # go on the game's Roblox page when it is published.
@@ -1492,6 +1493,33 @@ function Get-GamePlaceId([string]$Dir) {
     $null
 }
 
+function Get-UniverseId([string]$PlaceId) {
+    # the game's universe (experience) id, which Studio needs with the place id. From Roblox's public API, sending
+    # only the place id (the same lookup as the template's open-studio skill). $null when offline or unknown.
+    if ($PlaceId -notmatch '^\d{1,20}$') { return $null }
+    $json = Get-WebBytes "https://apis.roblox.com/universes/v1/places/$PlaceId/universe" 15 4096
+    if (-not $json) { return $null }
+    try { $u = "$(([Text.Encoding]::UTF8.GetString($json) | ConvertFrom-Json).universeId)" } catch { return $null }
+    if ($u -match '^\d{1,20}$') { return $u }
+    $null
+}
+
+function Open-GameInStudio([string]$Dir) {
+    # opens the game's cloud save in Roblox Studio, like the template's open-studio skill
+    $placeId = Get-GamePlaceId $Dir
+    if (-not $placeId) { Show-Info "This game hasn't been saved to Roblox yet, so Studio can't open it from there. Claude saves it during setup."; return }
+    $exe = Find-Studio
+    if (-not $exe) { Show-Info 'Roblox Studio is not installed. Install it from page 1.'; return }
+    if (Get-Process RobloxStudioBeta -ErrorAction SilentlyContinue) {
+        if (-not (Confirm-Box 'Open in Studio' "Roblox Studio is already open. If this game is open in it, use that window.`n`nOpen the game in another Studio window?")) { return }
+    }
+    Set-Busy $true 'Opening the game in Roblox Studio...'
+    try { $universeId = Get-UniverseId $placeId } finally { Set-Busy $false '' }
+    if (-not $universeId) { Show-Info "Couldn't get the game's details from Roblox. Check the internet connection and try again."; return }
+    Start-Process -FilePath $exe.FullName -ArgumentList '-task', 'EditPlace', '-placeId', $placeId, '-universeId', $universeId
+    $script:StatusLabel.Text = 'Roblox Studio is opening the game. Sign in to Studio if it asks.'
+}
+
 function Get-WebBytes([string]$Url, [int]$TimeoutSec = 15, [int]$MaxBytes = 2097152) {
     # downloads a small file without freezing the window; $null on any failure
     try {
@@ -1500,8 +1528,10 @@ function Get-WebBytes([string]$Url, [int]$TimeoutSec = 15, [int]$MaxBytes = 2097
         $wc.Headers['User-Agent'] = 'RobloxGameMaker'
         $task = $wc.DownloadDataTaskAsync($Url)
         $sw = [System.Diagnostics.Stopwatch]::StartNew()
+        # keeps the window's messages moving while it waits. Always, not only with the main window open: once any
+        # window part exists, the download finishes through those messages, so waiting without them never ends.
         while (-not $task.Wait(100)) {
-            if ($script:Form) { [System.Windows.Forms.Application]::DoEvents() }
+            [System.Windows.Forms.Application]::DoEvents()
             if ($sw.Elapsed.TotalSeconds -gt $TimeoutSec) { $wc.CancelAsync(); return $null }
         }
         $b = $task.Result
@@ -2264,6 +2294,7 @@ function Show-Games {
             $rc.Add_CheckedChanged({ param($sender, $e) Set-GameSetting $sender.Tag 'Remote' $sender.Checked })
             $row.Controls.Add($rc)
         }
+        if ($placeId) { $row.Controls.Add((New-Button 'Open in Studio' (Act 'Open in Studio' 'game-studio' $i.Path))) }
         if ($i.Kind) { $row.Controls.Add((New-Button 'Open folder' (Act 'Open folder' 'game-folder' $i.Path))) }
         if ($i.Kind -eq 'game') { $row.Controls.Add((New-Button 'Move folder...' (Act 'Move folder' 'game-move' $i.Path))) }
         if ($i.GitHub) { $row.Controls.Add((New-Button 'GitHub page' (Act 'GitHub page' 'game-github' $i.GitHub))) }
