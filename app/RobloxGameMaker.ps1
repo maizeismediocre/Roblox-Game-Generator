@@ -46,8 +46,6 @@ Add-Type -Namespace RGT -Name Native -MemberDefinition @'
 [DllImport("user32.dll")] public static extern bool ShowWindow(IntPtr hWnd, int nCmdShow);
 [DllImport("user32.dll")] public static extern bool SetForegroundWindow(IntPtr hWnd);
 [DllImport("dwmapi.dll")] public static extern int DwmSetWindowAttribute(IntPtr hwnd, int attr, ref int value, int size);
-[DllImport("uxtheme.dll", CharSet = CharSet.Unicode)] public static extern int SetWindowTheme(IntPtr hWnd, string app, string idList);
-[DllImport("user32.dll")] public static extern bool SetWindowPos(IntPtr hWnd, IntPtr after, int x, int y, int cx, int cy, uint flags);
 '@
 
 $AppName    = 'Roblox Game Maker'
@@ -82,6 +80,8 @@ $Links = @{
 }
 $script:Form = $null
 $script:Busy = $false
+$script:Checking = $false
+$script:IconRound = 0
 $script:Pages = @()
 $script:NavButtons = @()
 $script:PageIndex = 0
@@ -167,7 +167,14 @@ function Find-Template {
 }
 
 function Find-Studio {
-    Get-ChildItem -LiteralPath (Join-Path $env:LOCALAPPDATA 'Roblox\Versions') -Recurse -Filter RobloxStudioBeta.exe -ErrorAction SilentlyContinue |
+    # Studio's exe is in a version folder right inside Versions, so those are looked in first: searching every folder
+    # under Versions was the slowest check on page 1. The full search is only for an unusual layout.
+    $v = Join-Path $env:LOCALAPPDATA 'Roblox\Versions'
+    $found = Get-ChildItem -LiteralPath $v -Directory -ErrorAction SilentlyContinue |
+        ForEach-Object { Get-Item -LiteralPath (Join-Path $_.FullName 'RobloxStudioBeta.exe') -ErrorAction SilentlyContinue } |
+        Sort-Object LastWriteTime -Descending | Select-Object -First 1
+    if ($found) { return $found }
+    Get-ChildItem -LiteralPath $v -Recurse -Filter RobloxStudioBeta.exe -ErrorAction SilentlyContinue |
         Sort-Object LastWriteTime -Descending | Select-Object -First 1
 }
 
@@ -541,14 +548,31 @@ function Test-GitHub {
 
 function Get-Result([string]$Key) { $script:Results | Where-Object { $_.Key -eq $Key } | Select-Object -First 1 }
 
-function Get-AllChecks {
-    # one at a time: Test-Pillow reads the Python result
+function Get-CheckList {
+    # page 1's checks in order, with the names their rows show while they run (the same names the Test- functions use)
+    $list = @([pscustomobject]@{ Test = 'Test-Git'; Name = 'Git'; Optional = $false },
+        [pscustomobject]@{ Test = 'Test-Template'; Name = 'Game template'; Optional = $false })
+    if ($AppExe) { $list += [pscustomobject]@{ Test = 'Test-App'; Name = $AppName; Optional = $false } }
+    $list += @([pscustomobject]@{ Test = 'Test-Claude'; Name = 'Claude Code'; Optional = $false },
+        [pscustomobject]@{ Test = 'Test-SignIn'; Name = 'Claude sign-in'; Optional = $false },
+        [pscustomobject]@{ Test = 'Test-KeySettings'; Name = 'Sign-in safety'; Optional = $false },
+        [pscustomobject]@{ Test = 'Test-Python'; Name = 'Python'; Optional = $false },
+        [pscustomobject]@{ Test = 'Test-Studio'; Name = 'Roblox Studio'; Optional = $false },
+        [pscustomobject]@{ Test = 'Test-Mcp'; Name = "Studio's MCP server"; Optional = $false },
+        [pscustomobject]@{ Test = 'Test-Pillow'; Name = 'Pillow and NumPy'; Optional = $true },
+        [pscustomobject]@{ Test = 'Test-GitHub'; Name = 'GitHub backup'; Optional = $true })
+    $list
+}
+
+function Get-AllChecks([scriptblock]$OnEach) {
+    # one at a time: Test-Pillow reads the Python result. $OnEach gets each result as soon as it is ready.
     $script:Results = @()
-    $tests = @('Test-Git', 'Test-Template')
-    if ($AppExe) { $tests += 'Test-App' }
-    $tests += 'Test-Claude', 'Test-SignIn', 'Test-KeySettings', 'Test-Python', 'Test-Studio', 'Test-Mcp', 'Test-Pillow', 'Test-GitHub'
-    foreach ($t in $tests) {
-        $script:Results += & $t
+    $k = 0
+    foreach ($c in Get-CheckList) {
+        $r = & $c.Test
+        $script:Results += $r
+        if ($OnEach) { & $OnEach $k $r }
+        $k++
     }
     $script:Results
 }
@@ -562,12 +586,14 @@ function Show-Info([string]$Text, [string]$Title = $AppName) {
     [void][System.Windows.Forms.MessageBox]::Show($script:Form, $Text, $Title, 'OK', 'Information')
 }
 
-function Set-Busy([bool]$On, [string]$Text) {
+function Set-Busy([bool]$On, [string]$Text, [switch]$Light) {
+    # -Light (the checks): pages can still be read and changed, only the buttons that do something wait
     $script:Busy = $On
+    $script:Checking = $On -and $Light
     if (-not $script:Form) { return }
-    $script:Body.Enabled = -not $On
-    $script:NavBar.Enabled = -not $On
-    if ($On) { $script:Form.Cursor = 'WaitCursor' } else { $script:Form.Cursor = 'Default' }
+    $script:Body.Enabled = (-not $On) -or $Light
+    $script:NavBar.Enabled = (-not $On) -or $Light
+    if (-not $On) { $script:Form.Cursor = 'Default' } elseif ($Light) { $script:Form.Cursor = 'AppStarting' } else { $script:Form.Cursor = 'WaitCursor' }
     $script:StatusLabel.Text = $Text
     [System.Windows.Forms.Application]::DoEvents()
 }
@@ -1203,6 +1229,7 @@ function Invoke-Action($a) {
 }
 
 function Invoke-ActionSafe($a) {
+    if ($script:Checking) { $script:StatusLabel.Text = 'Checking this PC... the buttons work again when it has finished.'; return }
     if ($script:Busy) { return }
     try { Invoke-Action $a }
     catch {
@@ -1213,10 +1240,19 @@ function Invoke-ActionSafe($a) {
 
 function Invoke-Checks {
     if ($script:Busy) { return }
-    Set-Busy $true 'Checking this PC...'
-    try { [void](Get-AllChecks) } finally { Set-Busy $false '' }
+    Set-Busy $true 'Checking this PC...' -Light
+    try {
+        $each = $null
+        if ($script:Form) {
+            # every row shows at once as "Checking...", then fills in as its check finishes
+            Show-CheckPlaceholders
+            [System.Windows.Forms.Application]::DoEvents()
+            $each = { param($k, $r) Set-CheckRow $k $r; [System.Windows.Forms.Application]::DoEvents() }
+        }
+        [void](Get-AllChecks $each)
+    } finally { Set-Busy $false '' }
     if ($script:Form) {
-        Show-Rows $script:Results
+        Update-CheckSummary
         Update-StartPage
         if ($script:PageIndex -eq 2) { Show-Games }
     }
@@ -1481,13 +1517,21 @@ function Read-ImageFile([string]$Path) {
     } catch { return $null }
 }
 
-function Get-GameIcon([string]$PlaceId, [switch]$Fresh) {
+function Test-GameIconOld([string]$PlaceId) {
+    # $true when the saved icon is missing or more than a day old
+    $file = Join-Path (Join-Path $AppHome 'icons') "$PlaceId.png"
+    -not (Test-Path -LiteralPath $file) -or ((Get-Date) - (Get-Item -LiteralPath $file).LastWriteTime).TotalHours -ge 24
+}
+
+function Get-GameIcon([string]$PlaceId, [switch]$Fresh, [switch]$SavedOnly) {
     # The game's icon from Roblox's public thumbnails service. Sends only the place id. The picture is cached
     # for a day in %LOCALAPPDATA%\Roblox Game Maker\icons. $null when there is no icon yet (or no internet).
+    # -SavedOnly: the saved picture, however old, without going online.
     if (-not $PlaceId) { return $null }
     $dir = Join-Path $AppHome 'icons'
     $file = Join-Path $dir "$PlaceId.png"
     $cached = Test-Path -LiteralPath $file
+    if ($SavedOnly) { if ($cached) { return Read-ImageFile $file }; return $null }
     if ($cached -and -not $Fresh -and ((Get-Date) - (Get-Item -LiteralPath $file).LastWriteTime).TotalHours -lt 24) { return Read-ImageFile $file }
     $json = Get-WebBytes "https://thumbnails.roblox.com/v1/places/gameicons?placeIds=$PlaceId&size=150x150&format=Png&isCircular=false" 15 65536
     $url = $null
@@ -1807,7 +1851,8 @@ function Get-StateColour([string]$State, $Dark = $script:Dark) {
 
 # ---------------------------------------------------------------- light and dark mode
 # The Theme box (top right of the window) picks Match Windows, Light or Dark; it is kept in settings.json.
-# Light mode is Windows' own colours. Message boxes and the folder picker are Windows' own windows and stay light.
+# Light mode is Windows' own colours. Message boxes, the folder picker and scroll bars are drawn by Windows and stay
+# light (Windows has no supported way to make them dark in a program like this).
 
 function Test-WindowsDark {
     # Windows' choice for apps: Settings > Personalisation > Colours > Choose your mode
@@ -1835,17 +1880,6 @@ function Set-ThemeChoice([string]$Choice) {
     try { Save-Settings $s } catch {}
     Update-ThemeChoice
     if ($script:Form) { Set-FormTheme $script:Form }
-}
-
-function Set-ScrollTheme($c) {
-    # dark scroll bars (the same ones File Explorer uses in dark mode)
-    $name = 'Explorer'
-    if ($script:Dark) { $name = 'DarkMode_Explorer' }
-    try {
-        [void][RGT.Native]::SetWindowTheme($c.Handle, $name, $null)
-        # SWP_NOSIZE | SWP_NOMOVE | SWP_NOZORDER | SWP_FRAMECHANGED: redraw the scroll bars now
-        [void][RGT.Native]::SetWindowPos($c.Handle, [IntPtr]::Zero, 0, 0, 0, 0, 0x27)
-    } catch {}
 }
 
 function Set-ComboDraw($c) {
@@ -1903,9 +1937,6 @@ function Set-ControlTheme($c) {
         } else {
             if ($dark) { $c.BorderStyle = 'FixedSingle' } else { $c.BorderStyle = 'Fixed3D' }
         }
-    }
-    if ($c -is [System.Windows.Forms.ScrollableControl] -and $c.AutoScroll) {
-        if ($c.IsHandleCreated) { Set-ScrollTheme $c } else { $c.Add_HandleCreated({ param($sender, $e) Set-ScrollTheme $sender }) }
     }
     foreach ($k in $c.Controls) { Set-ControlTheme $k }
 }
@@ -1966,34 +1997,50 @@ function New-Line([int]$Width) {
     $l
 }
 
-function Show-Rows($rows) {
+function Show-CheckPlaceholders {
+    # one row per check, each saying "Checking..." until Set-CheckRow fills it in
     $g = $script:Grid
+    $list = @(Get-CheckList)
     $g.SuspendLayout()
     foreach ($c in @($g.Controls)) { $c.Dispose() }
     $g.Controls.Clear()
     $g.RowStyles.Clear()
-    $i = 0
-    foreach ($r in $rows) {
-        $g.RowCount = $i + 1
+    $g.RowCount = $list.Count
+    for ($i = 0; $i -lt $list.Count; $i++) {
         [void]$g.RowStyles.Add((New-Object System.Windows.Forms.RowStyle('AutoSize')))
-        $glyph = New-Label (Get-Glyph $r.State)
-        $glyph.Font = New-Object System.Drawing.Font('Segoe UI Symbol', 13, [System.Drawing.FontStyle]::Bold)
-        $glyph.ForeColor = Get-StateColour $r.State
-        $text = New-Flow
-        $title = $r.Name
-        if ($r.Optional) { $title += '   (optional)' }
-        $text.Controls.Add((New-Label $title (S 540) -Bold))
-        $text.Controls.Add((New-Label $r.Detail (S 540)))
-        $text.Margin = New-Object System.Windows.Forms.Padding(0, 0, 0, (S 10))
-        $btns = New-Flow 'LeftToRight'
-        foreach ($a in $r.Actions) { $btns.Controls.Add((New-Button $a.Text $a)) }
-        $g.Controls.Add($glyph, 0, $i)
-        $g.Controls.Add($text, 1, $i)
-        $g.Controls.Add($btns, 2, $i)
-        $i++
+        Set-CheckRow $i (New-Row $list[$i].Test $list[$i].Name 'checking' 'Checking...' @() -Optional:$list[$i].Optional)
     }
     $g.ResumeLayout()
-    $need = @($rows | Where-Object { -not $_.Optional -and $_.State -ne 'ok' }).Count
+    $script:Summary.Text = ''
+}
+
+function Set-CheckRow([int]$i, $r) {
+    # puts one check's row in line $i of page 1, in place of what was there
+    $g = $script:Grid
+    $g.SuspendLayout()
+    foreach ($col in 0, 1, 2) {
+        $old = $g.GetControlFromPosition($col, $i)
+        if ($old) { $g.Controls.Remove($old); $old.Dispose() }
+    }
+    $glyph = New-Label (Get-Glyph $r.State)
+    $glyph.Font = New-Object System.Drawing.Font('Segoe UI Symbol', 13, [System.Drawing.FontStyle]::Bold)
+    $glyph.ForeColor = Get-StateColour $r.State
+    $text = New-Flow
+    $title = $r.Name
+    if ($r.Optional) { $title += '   (optional)' }
+    $text.Controls.Add((New-Label $title (S 540) -Bold))
+    $text.Controls.Add((New-Label $r.Detail (S 540)))
+    $text.Margin = New-Object System.Windows.Forms.Padding(0, 0, 0, (S 10))
+    $btns = New-Flow 'LeftToRight'
+    foreach ($a in $r.Actions) { $btns.Controls.Add((New-Button $a.Text $a)) }
+    $g.Controls.Add($glyph, 0, $i)
+    $g.Controls.Add($text, 1, $i)
+    $g.Controls.Add($btns, 2, $i)
+    $g.ResumeLayout()
+}
+
+function Update-CheckSummary {
+    $need = @($script:Results | Where-Object { -not $_.Optional -and $_.State -ne 'ok' }).Count
     if ($need -eq 0) { $script:Summary.Text = 'All set. Go to page 2 to start a new game.' }
     else { $script:Summary.Text = "$need thing(s) still to sort out. Work from the top down: some need the one above them." }
 }
@@ -2067,6 +2114,7 @@ function Show-Games {
         $r = Get-Result $k
         if ($r -and ($r.State -eq 'bad' -or $r.State -eq 'off')) { $blocked += $r.Name }
     }
+    $later = @()
     $flow.SuspendLayout()
     foreach ($c in @($flow.Controls)) { $c.Dispose() }
     $flow.Controls.Clear()
@@ -2100,7 +2148,8 @@ function Show-Games {
         $img = $null
         if ($i.Kind -eq 'game') {
             $placeId = Get-GamePlaceId $i.Path
-            $img = Get-GameIcon $placeId -Fresh:$script:IconsFresh
+            $img = Get-GameIcon $placeId -SavedOnly
+            if ($placeId -and ($script:IconsFresh -or (Test-GameIconOld $placeId))) { $later += [pscustomobject]@{ Pic = $pic; Id = $placeId } }
         }
         if (-not $img) { $img = New-AppBitmap (S 64) }
         $pic.Image = $img
@@ -2172,6 +2221,19 @@ function Show-Games {
         $flow.Controls.Add($line)
     }
     $flow.ResumeLayout()
+    # new icons are fetched after the page is on screen, so a slow connection doesn't hold the page up. A newer
+    # Show-Games (Refresh, Remove from list) starts a new round and this one stops.
+    if ($later) {
+        $round = ++$script:IconRound
+        $fresh = [bool]$script:IconsFresh
+        [System.Windows.Forms.Application]::DoEvents()
+        foreach ($x in $later) {
+            if ($round -ne $script:IconRound -or $x.Pic.IsDisposed) { return }
+            $new = Get-GameIcon $x.Id -Fresh:$fresh
+            if ($new -and -not $x.Pic.IsDisposed) { $x.Pic.Image = $new }
+            [System.Windows.Forms.Application]::DoEvents()
+        }
+    }
 }
 
 function Test-GameFolder([string]$Text) {
@@ -2409,7 +2471,8 @@ function Show-Main {
     $script:StartButton = New-Button 'Start making my game'
     $script:StartButton.Font = New-Object System.Drawing.Font($script:BaseFont.FontFamily, 12, [System.Drawing.FontStyle]::Bold)
     $script:StartButton.Margin = New-Object System.Windows.Forms.Padding((S 3), (S 14), (S 3), (S 14))
-    $script:StartButton.Add_Click({ try { Start-Setup } catch { Show-Info "Something went wrong: $($_.Exception.Message)" 'Error' } })
+    $script:StartButton.Enabled = $false   # until the checks have run (Update-StartPage)
+    $script:StartButton.Add_Click({ if ($script:Busy) { return }; try { Start-Setup } catch { Show-Info "Something went wrong: $($_.Exception.Message)" 'Error' } })
     $flow.Controls.Add($script:StartButton)
 
     # page 3: my games
@@ -2511,7 +2574,7 @@ function Show-Main {
         $b.Margin = New-Object System.Windows.Forms.Padding(0, 0, (S 2), 0)
         $b.Cursor = 'Hand'
         $b.Tag = $i
-        $b.Add_Click({ param($sender, $e) if (-not $script:Busy) { Select-Page ([int]$sender.Tag) } })
+        $b.Add_Click({ param($sender, $e) if (-not $script:Busy -or $script:Checking) { Select-Page ([int]$sender.Tag) } })
         $b.Add_MouseEnter({ param($sender, $e) if ([int]$sender.Tag -ne $script:PageIndex) { $sender.BackColor = $script:Palette.Hover } })
         $b.Add_MouseLeave({ Update-Nav })
         $navRow.Controls.Add($b)
@@ -2540,7 +2603,7 @@ function Show-Main {
     $form.KeyPreview = $true
     $form.Add_KeyDown({
         param($sender, $e)
-        if (-not $e.Control -or $script:Busy) { return }
+        if (-not $e.Control -or ($script:Busy -and -not $script:Checking)) { return }
         $d = 0
         if ($e.KeyCode -eq 'Next') { $d = 1 }
         if ($e.KeyCode -eq 'Prior') { $d = -1 }
