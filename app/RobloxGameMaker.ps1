@@ -22,6 +22,7 @@
 #          A game this window didn't see being made is asked about once before Claude, a shortcut or git runs in
 #          its folder (Confirm-GameTrusted), since a folder from someone else can run programs.
 #   Page 4 is about staying safe (signing in, keys, Remote Control).
+#   The Theme box (top right) picks Match Windows, Light or Dark (see "light and dark mode").
 #
 # The template (CLAUDE.md, the skills, SETUP.md and the build plan templates) is downloaded with git from the
 # official GitHub page into %LOCALAPPDATA%\Roblox Game Maker\template, and can be updated from page 1.
@@ -44,6 +45,9 @@ Add-Type -Namespace RGT -Name Native -MemberDefinition @'
 [DllImport("kernel32.dll")] public static extern IntPtr GetConsoleWindow();
 [DllImport("user32.dll")] public static extern bool ShowWindow(IntPtr hWnd, int nCmdShow);
 [DllImport("user32.dll")] public static extern bool SetForegroundWindow(IntPtr hWnd);
+[DllImport("dwmapi.dll")] public static extern int DwmSetWindowAttribute(IntPtr hwnd, int attr, ref int value, int size);
+[DllImport("uxtheme.dll", CharSet = CharSet.Unicode)] public static extern int SetWindowTheme(IntPtr hWnd, string app, string idList);
+[DllImport("user32.dll")] public static extern bool SetWindowPos(IntPtr hWnd, IntPtr after, int x, int y, int cx, int cy, uint flags);
 '@
 
 $AppName    = 'Roblox Game Maker'
@@ -78,6 +82,10 @@ $Links = @{
 }
 $script:Form = $null
 $script:Busy = $false
+$script:Pages = @()
+$script:NavButtons = @()
+$script:PageIndex = 0
+$script:DrawHooked = New-Object 'System.Collections.Generic.HashSet[object]'
 $script:Results = @()
 $script:Genres = @()
 $script:Scale = 1.0
@@ -557,7 +565,8 @@ function Show-Info([string]$Text, [string]$Title = $AppName) {
 function Set-Busy([bool]$On, [string]$Text) {
     $script:Busy = $On
     if (-not $script:Form) { return }
-    $script:Tabs.Enabled = -not $On
+    $script:Body.Enabled = -not $On
+    $script:NavBar.Enabled = -not $On
     if ($On) { $script:Form.Cursor = 'WaitCursor' } else { $script:Form.Cursor = 'Default' }
     $script:StatusLabel.Text = $Text
     [System.Windows.Forms.Application]::DoEvents()
@@ -670,6 +679,7 @@ function Initialize-Ui {
     $script:Scale = $gr.DpiX / 96.0
     $gr.Dispose()
     $script:BaseFont = New-Object System.Drawing.Font('Segoe UI', 10)
+    Update-ThemeChoice
 }
 
 function Invoke-Installer {
@@ -806,6 +816,7 @@ function Invoke-Installer {
             }
         })
     }
+    Set-FormTheme $form
     $con = [RGT.Native]::GetConsoleWindow()
     if ($con -ne [IntPtr]::Zero) { [void][RGT.Native]::ShowWindow($con, 0) }
     [void]$form.ShowDialog()
@@ -1207,7 +1218,7 @@ function Invoke-Checks {
     if ($script:Form) {
         Show-Rows $script:Results
         Update-StartPage
-        if ($script:Tabs.SelectedIndex -eq 2) { Show-Games }
+        if ($script:PageIndex -eq 2) { Show-Games }
     }
 }
 
@@ -1228,7 +1239,9 @@ function Get-Settings {
     $pending = @()
     $remote = $false
     $lastCheck = ''
+    $theme = 'system'
     if ($s) {
+        if ("$($s.Theme)" -in 'light', 'dark') { $theme = "$($s.Theme)" }
         if ($s.LastAppCheck) { $lastCheck = "$($s.LastAppCheck)" }
         if ($s.Parents) { $parents = @($s.Parents | ForEach-Object { "$_" }) }
         if ($s.Games) {
@@ -1238,7 +1251,7 @@ function Get-Settings {
         if ($s.Pending) { $pending = @($s.Pending | ForEach-Object { [pscustomobject]@{ Parent = "$($_.Parent)"; Started = "$($_.Started)" } }) }
         if ($null -ne $s.RemoteDefault) { $remote = [bool]$s.RemoteDefault }
     }
-    [pscustomobject]@{ Parents = $parents; Games = $games; Pending = $pending; RemoteDefault = $remote; LastAppCheck = $lastCheck }
+    [pscustomobject]@{ Parents = $parents; Games = $games; Pending = $pending; RemoteDefault = $remote; LastAppCheck = $lastCheck; Theme = $theme }
 }
 
 function Save-Settings($s) {
@@ -1249,6 +1262,7 @@ function Save-Settings($s) {
         Pending = @($s.Pending | ForEach-Object { [ordered]@{ Parent = $_.Parent; Started = $_.Started } })
         RemoteDefault = $s.RemoteDefault
         LastAppCheck = "$($s.LastAppCheck)"
+        Theme = "$($s.Theme)"
     }
     [IO.File]::WriteAllText($SettingsFile, ($o | ConvertTo-Json -Depth 5), (New-Object Text.UTF8Encoding($false)))
 }
@@ -1733,6 +1747,28 @@ function New-Button([string]$Text, $Tag = $null) {
     $b
 }
 
+function Set-RowCentred($Flow) {
+    # A side-by-side row lines its controls up by their top edges, and boxes, buttons, tick boxes and text are
+    # different heights. This moves each one down so they share the row's middle line, again whenever the row is
+    # laid out (the heights change with the screen scale and the theme).
+    $Flow.Add_Layout({ param($sender, $e) Update-RowCentre $sender })
+    Update-RowCentre $Flow
+}
+
+function Update-RowCentre($Flow) {
+    $h = 0
+    foreach ($c in $Flow.Controls) { $h = [Math]::Max($h, $c.Height) }
+    $base = S 3
+    foreach ($c in $Flow.Controls) {
+        $gap = $h - $c.Height
+        $top = $base + [Math]::Floor($gap / 2)
+        $bottom = $base + $gap - [Math]::Floor($gap / 2)
+        if ($c.Margin.Top -ne $top -or $c.Margin.Bottom -ne $bottom) {
+            $c.Margin = New-Object System.Windows.Forms.Padding($c.Margin.Left, $top, $c.Margin.Right, $bottom)
+        }
+    }
+}
+
 function New-Flow([string]$Direction = 'TopDown') {
     $f = New-Object System.Windows.Forms.FlowLayoutPanel
     $f.FlowDirection = $Direction
@@ -1751,13 +1787,183 @@ function Get-Glyph([string]$State) {
         default { return [string][char]0x25CB }
     }
 }
-function Get-StateColour([string]$State) {
+function Get-StateColour([string]$State, $Dark = $script:Dark) {
+    # brighter versions in dark mode, so they stay easy to read on the dark background
+    if ($Dark) {
+        switch ($State) {
+            'ok'   { return [System.Drawing.Color]::FromArgb(90, 205, 125) }
+            'bad'  { return [System.Drawing.Color]::FromArgb(255, 115, 115) }
+            'warn' { return [System.Drawing.Color]::FromArgb(255, 175, 70) }
+            default { return [System.Drawing.Color]::FromArgb(115, 175, 255) }
+        }
+    }
     switch ($State) {
         'ok'   { return [System.Drawing.Color]::FromArgb(0, 135, 60) }
         'bad'  { return [System.Drawing.Color]::FromArgb(200, 30, 30) }
         'warn' { return [System.Drawing.Color]::FromArgb(200, 110, 0) }
         default { return [System.Drawing.Color]::FromArgb(40, 100, 200) }
     }
+}
+
+# ---------------------------------------------------------------- light and dark mode
+# The Theme box (top right of the window) picks Match Windows, Light or Dark; it is kept in settings.json.
+# Light mode is Windows' own colours. Message boxes and the folder picker are Windows' own windows and stay light.
+
+function Test-WindowsDark {
+    # Windows' choice for apps: Settings > Personalisation > Colours > Choose your mode
+    try { (Get-ItemProperty -Path 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Themes\Personalize' -Name AppsUseLightTheme -ErrorAction Stop).AppsUseLightTheme -eq 0 } catch { $false }
+}
+
+function Update-ThemeChoice {
+    $script:ThemeChoice = 'system'
+    try { $script:ThemeChoice = (Get-Settings).Theme } catch {}
+    $script:Dark = ($script:ThemeChoice -eq 'dark') -or ($script:ThemeChoice -eq 'system' -and (Test-WindowsDark))
+    $c = { param($r, $g, $b) [System.Drawing.Color]::FromArgb($r, $g, $b) }
+    if ($script:Dark) {
+        $script:Palette = @{ Back = (& $c 32 32 32); Page = (& $c 43 43 43); Surface = (& $c 58 58 58); Hover = (& $c 74 74 74)
+            Text = (& $c 240 240 240); Border = (& $c 95 95 95); Accent = (& $c 115 175 255) }
+    } else {
+        $script:Palette = @{ Back = [System.Drawing.SystemColors]::Control; Page = [System.Drawing.SystemColors]::Window
+            Surface = [System.Drawing.SystemColors]::Window; Hover = (& $c 229 241 251); Text = [System.Drawing.SystemColors]::ControlText
+            Border = (& $c 204 204 204); Accent = (& $c 0 95 184) }
+    }
+}
+
+function Set-ThemeChoice([string]$Choice) {
+    $s = Get-Settings
+    $s.Theme = $Choice
+    try { Save-Settings $s } catch {}
+    Update-ThemeChoice
+    if ($script:Form) { Set-FormTheme $script:Form }
+}
+
+function Set-ScrollTheme($c) {
+    # dark scroll bars (the same ones File Explorer uses in dark mode)
+    $name = 'Explorer'
+    if ($script:Dark) { $name = 'DarkMode_Explorer' }
+    try {
+        [void][RGT.Native]::SetWindowTheme($c.Handle, $name, $null)
+        # SWP_NOSIZE | SWP_NOMOVE | SWP_NOZORDER | SWP_FRAMECHANGED: redraw the scroll bars now
+        [void][RGT.Native]::SetWindowPos($c.Handle, [IntPtr]::Zero, 0, 0, 0, 0, 0x27)
+    } catch {}
+}
+
+function Set-ComboDraw($c) {
+    # a drop-down list draws its own items in dark mode: Windows would draw them white
+    if ($script:Dark) { $c.DrawMode = 'OwnerDrawFixed' } else { $c.DrawMode = 'Normal' }
+    if (-not $script:DrawHooked.Add($c)) { return }
+    $c.Add_DrawItem({
+        param($sender, $e)
+        if ($e.Index -lt 0) { return }
+        $back = $sender.BackColor
+        if (($e.State -band [System.Windows.Forms.DrawItemState]::Selected) -ne 0) { $back = $script:Palette.Hover }
+        $br = New-Object System.Drawing.SolidBrush($back)
+        $e.Graphics.FillRectangle($br, $e.Bounds)
+        $br.Dispose()
+        $flags = [System.Windows.Forms.TextFormatFlags]'VerticalCenter, Left, EndEllipsis'
+        [System.Windows.Forms.TextRenderer]::DrawText($e.Graphics, [string]$sender.Items[$e.Index], $e.Font, $e.Bounds, $sender.ForeColor, $flags)
+    })
+}
+
+function Set-ControlTheme($c) {
+    # colours one control and everything in it. Back and text colours pass down to the controls inside, so mostly
+    # only the controls that don't take them from their parent (buttons, boxes, lines) need their own.
+    $P = $script:Palette
+    $dark = $script:Dark
+    # a green, red, orange or blue text switches to this mode's version
+    foreach ($st in 'ok', 'bad', 'warn', 'info') {
+        if ($c.ForeColor.ToArgb() -eq (Get-StateColour $st (-not $dark)).ToArgb()) { $c.ForeColor = Get-StateColour $st; break }
+    }
+    if ($c.Name -eq 'rgt-line') {
+        $c.BackColor = $P.Border
+    } elseif ($c.Name -eq 'rgt-page') {
+        $c.BackColor = $P.Page
+    } elseif ($c.Name -eq 'rgt-nav') {
+        # the page buttons: Update-Nav
+    } elseif ($c -is [System.Windows.Forms.Button]) {
+        if ($dark) {
+            $c.FlatStyle = 'Flat'
+            $c.UseVisualStyleBackColor = $false
+            $c.BackColor = $P.Surface
+            $c.ForeColor = $P.Text
+            $c.FlatAppearance.BorderColor = $P.Border
+            $c.FlatAppearance.MouseOverBackColor = $P.Hover
+            $c.FlatAppearance.MouseDownBackColor = $P.Border
+        } else {
+            $c.FlatStyle = 'Standard'
+            $c.ResetBackColor()
+            $c.ResetForeColor()
+            $c.UseVisualStyleBackColor = $true
+        }
+    } elseif ($c -is [System.Windows.Forms.TextBox] -or $c -is [System.Windows.Forms.ComboBox]) {
+        if ($dark) { $c.BackColor = $P.Surface; $c.ForeColor = $P.Text } else { $c.ResetBackColor(); $c.ResetForeColor() }
+        if ($c -is [System.Windows.Forms.ComboBox]) {
+            if ($dark) { $c.FlatStyle = 'Flat' } else { $c.FlatStyle = 'Standard' }
+            Set-ComboDraw $c
+        } else {
+            if ($dark) { $c.BorderStyle = 'FixedSingle' } else { $c.BorderStyle = 'Fixed3D' }
+        }
+    }
+    if ($c -is [System.Windows.Forms.ScrollableControl] -and $c.AutoScroll) {
+        if ($c.IsHandleCreated) { Set-ScrollTheme $c } else { $c.Add_HandleCreated({ param($sender, $e) Set-ScrollTheme $sender }) }
+    }
+    foreach ($k in $c.Controls) { Set-ControlTheme $k }
+}
+
+function Set-TitleBarTheme($Form) {
+    $on = [int]$script:Dark
+    # 20 is the dark title bar on Windows 11 and Windows 10 20H1 or newer, 19 on older Windows 10
+    if ([RGT.Native]::DwmSetWindowAttribute($Form.Handle, 20, [ref]$on, 4) -ne 0) {
+        [void][RGT.Native]::DwmSetWindowAttribute($Form.Handle, 19, [ref]$on, 4)
+    }
+}
+
+function Set-FormTheme($Form) {
+    $P = $script:Palette
+    if ($script:Dark) { $Form.BackColor = $P.Back; $Form.ForeColor = $P.Text } else { $Form.ResetBackColor(); $Form.ResetForeColor() }
+    Set-ControlTheme $Form
+    if ($Form -eq $script:Form) { Update-Nav }
+    if ($Form.IsHandleCreated) {
+        Set-TitleBarTheme $Form
+        # the title bar only repaints when the window changes size
+        if ($Form.WindowState -eq 'Normal') { $w = $Form.Width; $Form.Width = $w + 1; $Form.Width = $w }
+    } else {
+        $Form.Add_HandleCreated({ param($sender, $e) Set-TitleBarTheme $sender })
+    }
+}
+
+function Update-Nav {
+    # the page names along the top: the open page has the page's colour, so it joins the page like a tab
+    $P = $script:Palette
+    for ($i = 0; $i -lt $script:NavButtons.Count; $i++) {
+        $b = $script:NavButtons[$i]
+        if ($i -eq $script:PageIndex) {
+            $b.BackColor = $P.Page
+            $b.ForeColor = $P.Accent
+        } else {
+            $b.BackColor = $P.Back
+            $b.ForeColor = $P.Text
+        }
+    }
+}
+
+function Select-Page([int]$Index) {
+    $script:PageIndex = $Index
+    for ($i = 0; $i -lt $script:Pages.Count; $i++) { $script:Pages[$i].Visible = ($i -eq $Index) }
+    Update-Nav
+    if ($Index -eq 1) { Update-StudioLabel }
+    if ($Index -eq 2 -and -not $script:Busy) { Show-Games }
+}
+
+function New-Line([int]$Width) {
+    # a thin dividing line in the mode's border colour
+    $l = New-Object System.Windows.Forms.Label
+    $l.Name = 'rgt-line'
+    $l.AutoSize = $false
+    $l.Height = [Math]::Max(1, (S 1))
+    $l.Width = $Width
+    $l.BackColor = $script:Palette.Border
+    $l
 }
 
 function Show-Rows($rows) {
@@ -1950,7 +2156,7 @@ function Show-Games {
             $rc.AutoSize = $true
             $rc.Checked = $g.Remote
             $rc.Tag = $i.Path
-            $rc.Margin = New-Object System.Windows.Forms.Padding((S 6), (S 7), (S 6), 0)
+            $rc.Margin = New-Object System.Windows.Forms.Padding((S 6), 0, (S 6), 0)
             $rc.Add_CheckedChanged({ param($sender, $e) Set-GameSetting $sender.Tag 'Remote' $sender.Checked })
             $row.Controls.Add($rc)
         }
@@ -1959,12 +2165,9 @@ function Show-Games {
         if ($i.GitHub) { $row.Controls.Add((New-Button 'GitHub page' (Act 'GitHub page' 'game-github' $i.GitHub))) }
         if ($i.Kind -eq 'game') { $row.Controls.Add((New-Button 'Make desktop shortcut' (Act 'Make desktop shortcut' 'game-shortcut' $i.Path))) }
         $row.Controls.Add((New-Button 'Remove from list' (Act 'Remove from list' 'game-remove' $i.Path)))
+        Set-RowCentred $row
         $flow.Controls.Add($row)
-        $line = New-Object System.Windows.Forms.Label
-        $line.BorderStyle = 'Fixed3D'
-        $line.AutoSize = $false
-        $line.Height = 2
-        $line.Width = $W
+        $line = New-Line $W
         $line.Margin = New-Object System.Windows.Forms.Padding((S 3), (S 10), (S 3), (S 10))
         $flow.Controls.Add($line)
     }
@@ -2053,16 +2256,17 @@ function Show-Main {
     $form.Size = New-Object System.Drawing.Size([Math]::Min((S 960), $wa.Width), [Math]::Min((S 800), $wa.Height))
     $form.MinimumSize = New-Object System.Drawing.Size([Math]::Min((S 720), $wa.Width), [Math]::Min((S 500), $wa.Height))
 
-    $tabs = New-Object System.Windows.Forms.TabControl
-    $tabs.Dock = 'Fill'
-    $tabs.Padding = New-Object System.Drawing.Point((S 12), (S 5))
-    $script:Tabs = $tabs
-    $status = New-Object System.Windows.Forms.StatusStrip
-    $script:StatusLabel = New-Object System.Windows.Forms.ToolStripStatusLabel
-    [void]$status.Items.Add($script:StatusLabel)
+    # a plain line of text rather than a StatusStrip, which dark mode can't colour
+    $status = New-Object System.Windows.Forms.Label
+    $status.Dock = 'Bottom'
+    $status.AutoSize = $false
+    $status.Height = S 26
+    $status.TextAlign = 'MiddleLeft'
+    $status.Padding = New-Object System.Windows.Forms.Padding((S 8), 0, 0, 0)
+    $script:StatusLabel = $status
 
     # page 1: check this PC
-    $p1 = New-Object System.Windows.Forms.TabPage
+    $p1 = New-Object System.Windows.Forms.Panel
     $p1.Text = '1. Check this PC'
     $p1.Padding = New-Object System.Windows.Forms.Padding((S 10))
     $l1 = New-Object System.Windows.Forms.TableLayoutPanel
@@ -2094,14 +2298,15 @@ function Show-Main {
     $again = New-Button 'Check again'
     $again.Add_Click({ Invoke-Checks })
     $script:Summary = New-Label '' (S 640) -Bold
-    $script:Summary.Margin = New-Object System.Windows.Forms.Padding((S 10), (S 8), 0, 0)
+    $script:Summary.Margin = New-Object System.Windows.Forms.Padding((S 10), 0, 0, 0)
     $bar.Controls.Add($again)
     $bar.Controls.Add($script:Summary)
+    Set-RowCentred $bar
     $l1.Controls.Add($bar, 0, 2)
     $p1.Controls.Add($l1)
 
     # page 2: start a new game
-    $p2 = New-Object System.Windows.Forms.TabPage
+    $p2 = New-Object System.Windows.Forms.Panel
     $p2.Text = '2. Start a new game'
     $p2.Padding = New-Object System.Windows.Forms.Padding((S 10))
     $scroll = New-Object System.Windows.Forms.Panel
@@ -2128,6 +2333,7 @@ function Show-Main {
     $rand.Add_Click({ Select-RandomGenre })
     $row.Controls.Add($script:GenreBox)
     $row.Controls.Add($rand)
+    Set-RowCentred $row
     $flow.Controls.Add($row)
     $script:GenreDesc = New-Label '' $W
     $script:GenreDesc.ForeColor = Get-StateColour 'info'
@@ -2158,6 +2364,7 @@ function Show-Main {
     })
     $frow.Controls.Add($script:FolderBox)
     $frow.Controls.Add($browse)
+    Set-RowCentred $frow
     $script:FolderPanel.Controls.Add($frow)
     $flow.Controls.Add($script:FolderPanel)
     $script:InPlaceLabel = New-Label 'This template folder is a copy (it has no TEMPLATE_MASTER.txt), so setup turns this folder itself into the game.' $W
@@ -2191,6 +2398,7 @@ function Show-Main {
     $openStudio = New-Button 'Open Roblox Studio' (Act 'Open Studio' 'open-studio')
     $srow.Controls.Add($script:StudioLabel)
     $srow.Controls.Add($openStudio)
+    Set-RowCentred $srow
     $flow.Controls.Add($srow)
     $flow.Controls.Add((New-Label ('Open Roblox Studio with a new Baseplate (File > New > Baseplate) before you start, so Claude can connect to it.' + "`n`n" +
         'A Claude window opens. The first time, it may ask:' + "`n" +
@@ -2205,7 +2413,7 @@ function Show-Main {
     $flow.Controls.Add($script:StartButton)
 
     # page 3: my games
-    $pg = New-Object System.Windows.Forms.TabPage
+    $pg = New-Object System.Windows.Forms.Panel
     $pg.Text = '3. My games'
     $pg.Padding = New-Object System.Windows.Forms.Padding((S 10))
     $lg = New-Object System.Windows.Forms.TableLayoutPanel
@@ -2233,7 +2441,7 @@ function Show-Main {
     $pg.Controls.Add($lg)
 
     # page 4: safety
-    $p3 = New-Object System.Windows.Forms.TabPage
+    $p3 = New-Object System.Windows.Forms.Panel
     $p3.Text = '4. Staying safe'
     $p3.Padding = New-Object System.Windows.Forms.Padding((S 10))
     $scroll3 = New-Object System.Windows.Forms.Panel
@@ -2272,16 +2480,81 @@ function Show-Main {
         foreach ($line in $sec[1]) { $f3.Controls.Add((New-Label ('- ' + $line) $W)) }
     }
 
-    $tabs.TabPages.Add($p1)
-    $tabs.TabPages.Add($p2)
-    $tabs.TabPages.Add($pg)
-    $tabs.TabPages.Add($p3)
-    $tabs.Add_SelectedIndexChanged({
-        if ($script:Tabs.SelectedIndex -eq 1) { Update-StudioLabel }
-        if ($script:Tabs.SelectedIndex -eq 2 -and -not $script:Busy) { Show-Games }
-    })
-    $form.Controls.Add($tabs)
+    # the pages, with a row of page buttons along the top instead of tabs (a TabControl's tabs can't be coloured
+    # for dark mode). Select-Page shows one page.
+    $script:Pages = @($p1, $p2, $pg, $p3)
+    $script:Body = New-Object System.Windows.Forms.Panel
+    $script:Body.Name = 'rgt-page'
+    $script:Body.Dock = 'Fill'
+    foreach ($p in $script:Pages) { $p.Dock = 'Fill'; $p.Visible = $false; $script:Body.Controls.Add($p) }
+    $nav = New-Object System.Windows.Forms.TableLayoutPanel
+    $nav.Dock = 'Top'
+    $nav.AutoSize = $true
+    $nav.AutoSizeMode = 'GrowAndShrink'
+    $nav.ColumnCount = 2
+    $nav.RowCount = 1
+    [void]$nav.ColumnStyles.Add((New-Object System.Windows.Forms.ColumnStyle('Percent', 100)))
+    [void]$nav.ColumnStyles.Add((New-Object System.Windows.Forms.ColumnStyle('AutoSize')))
+    $nav.Padding = New-Object System.Windows.Forms.Padding((S 8), (S 6), (S 8), 0)
+    $script:NavBar = $nav
+    $navRow = New-Flow 'LeftToRight'
+    $script:NavButtons = @()
+    for ($i = 0; $i -lt $script:Pages.Count; $i++) {
+        # labels rather than buttons, so the open page has no focus outline. Ctrl+PageDown and Ctrl+PageUp change
+        # page from the keyboard (the window's KeyDown below).
+        $b = New-Object System.Windows.Forms.Label
+        $b.Name = 'rgt-nav'
+        $b.Text = $script:Pages[$i].Text
+        $b.UseMnemonic = $false
+        $b.AutoSize = $true
+        $b.Padding = New-Object System.Windows.Forms.Padding((S 12), (S 7), (S 12), (S 7))
+        $b.Margin = New-Object System.Windows.Forms.Padding(0, 0, (S 2), 0)
+        $b.Cursor = 'Hand'
+        $b.Tag = $i
+        $b.Add_Click({ param($sender, $e) if (-not $script:Busy) { Select-Page ([int]$sender.Tag) } })
+        $b.Add_MouseEnter({ param($sender, $e) if ([int]$sender.Tag -ne $script:PageIndex) { $sender.BackColor = $script:Palette.Hover } })
+        $b.Add_MouseLeave({ Update-Nav })
+        $navRow.Controls.Add($b)
+        $script:NavButtons += $b
+    }
+    $nav.Controls.Add($navRow, 0, 0)
+    $themeRow = New-Flow 'LeftToRight'
+    $themeLabel = New-Label 'Theme'
+    $themeLabel.Margin = New-Object System.Windows.Forms.Padding((S 3), 0, (S 3), 0)
+    $script:ThemeBox = New-Object System.Windows.Forms.ComboBox
+    $script:ThemeBox.DropDownStyle = 'DropDownList'
+    $script:ThemeBox.Width = S 150
+    $script:ThemeBox.Margin = New-Object System.Windows.Forms.Padding((S 3), 0, 0, 0)
+    foreach ($t in 'Match Windows', 'Light', 'Dark') { [void]$script:ThemeBox.Items.Add($t) }
+    $script:ThemeBox.SelectedIndex = [Math]::Max(0, [array]::IndexOf(@('system', 'light', 'dark'), $script:ThemeChoice))
+    $script:ThemeBox.Add_SelectedIndexChanged({ Set-ThemeChoice (@('system', 'light', 'dark')[$script:ThemeBox.SelectedIndex]) })
+    $themeRow.Controls.Add($themeLabel)
+    $themeRow.Controls.Add($script:ThemeBox)
+    $themeRow.Anchor = 'Right'
+    Set-RowCentred $themeRow
+    $nav.Controls.Add($themeRow, 1, 0)
+    # docking goes from the last one added: the status line and the page buttons first, then the pages fill the rest
+    $form.Controls.Add($script:Body)
+    $form.Controls.Add($nav)
     $form.Controls.Add($status)
+    $form.KeyPreview = $true
+    $form.Add_KeyDown({
+        param($sender, $e)
+        if (-not $e.Control -or $script:Busy) { return }
+        $d = 0
+        if ($e.KeyCode -eq 'Next') { $d = 1 }
+        if ($e.KeyCode -eq 'Prior') { $d = -1 }
+        if ($d) {
+            $n = $script:Pages.Count
+            Select-Page (($script:PageIndex + $d + $n) % $n)
+            $e.Handled = $true
+            $e.SuppressKeyPress = $true
+        }
+    })
+    Select-Page 0
+    Set-FormTheme $form
+    # rows made later (page 1's checks, My games) get their colours as they are added
+    foreach ($box in @($script:Grid, $script:GamesFlow)) { $box.Add_ControlAdded({ param($sender, $e) Set-ControlTheme $e.Control }) }
     $script:Form = $form
     $form.Add_Shown({
         Invoke-Checks
@@ -2289,7 +2562,7 @@ function Show-Main {
         # with games already made and nothing to fix, open on My games
         $any = @((Get-Settings).Games | Where-Object { -not $_.Hidden }).Count
         $need = @($script:Results | Where-Object { -not $_.Optional -and ($_.State -eq 'bad' -or $_.State -eq 'off') }).Count
-        if ($any -gt 0 -and $need -eq 0) { $script:Tabs.SelectedIndex = 2 }
+        if ($any -gt 0 -and $need -eq 0) { Select-Page 2 }
         try { Invoke-DailyUpdateCheck } catch { Set-Busy $false '' }
     })
     $form.Add_FormClosing({
