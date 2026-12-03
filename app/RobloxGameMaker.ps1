@@ -17,11 +17,11 @@
 #          MCP server, and the optional extras. Anything missing gets a button. Every install asks first and runs
 #          in its own window, so you can see what it does.
 #   Page 2 starts Claude in the template with your choices for SETUP.md (genre, folder, GitHub, shortcut).
-#   Page 3, My games, lists the games made from the template: Keep building, what's next, and whether a game is
+#   My games (the third page) lists the games made from the template: Keep building, what's next, and whether a game is
 #          waiting for you (a HUMAN CHECK). Its list is kept in %LOCALAPPDATA%\Roblox Game Maker\settings.json.
 #          A game this window didn't see being made is asked about once before Claude, a shortcut or git runs in
 #          its folder (Confirm-GameTrusted), since a folder from someone else can run programs.
-#   Page 4 is about staying safe (signing in, keys, Remote Control).
+#   Staying safe (the fourth page) covers signing in, keys and Remote Control.
 #   The Text size and Theme boxes (bottom right) pick Normal or Large text and Match Windows, Light or Dark (see "light and dark mode").
 #
 # The template (CLAUDE.md, the skills, SETUP.md and the build plan templates) is downloaded with git from the
@@ -46,6 +46,7 @@ Add-Type -Namespace RGT -Name Native -MemberDefinition @'
 [DllImport("user32.dll")] public static extern bool ShowWindow(IntPtr hWnd, int nCmdShow);
 [DllImport("user32.dll")] public static extern bool SetForegroundWindow(IntPtr hWnd);
 [DllImport("dwmapi.dll")] public static extern int DwmSetWindowAttribute(IntPtr hwnd, int attr, ref int value, int size);
+[DllImport("user32.dll")] public static extern IntPtr SendMessage(IntPtr hWnd, int msg, IntPtr wParam, IntPtr lParam);
 '@
 
 $AppName    = 'Roblox Game Maker'
@@ -429,7 +430,7 @@ function Test-Studio {
 }
 
 function Test-Mcp {
-    $name = "Studio's MCP server"
+    $name = 'Studio link (MCP server)'
     if (Test-Path -LiteralPath (Join-Path $env:LOCALAPPDATA 'Roblox\mcp.bat')) {
         $test = Act 'Test connection' 'mcp-test'
         $last = $script:McpTest
@@ -530,7 +531,7 @@ function Test-McpConnection {
 }
 
 function Test-Pillow {
-    $name = 'Pillow and NumPy'
+    $name = 'Picture add-ons (Pillow and NumPy)'
     $py = Get-Result python
     if (-not $py -or $py.State -ne 'ok') { return New-Row pillow $name off 'Install Python 3.14 first. These add-ons are for making icons and store pictures later on.' -Optional }
     $r = Invoke-Quiet py '-I -c "import PIL, numpy"'
@@ -562,8 +563,8 @@ function Get-CheckList {
         [pscustomobject]@{ Test = 'Test-KeySettings'; Name = 'Sign-in safety'; Optional = $false },
         [pscustomobject]@{ Test = 'Test-Python'; Name = 'Python'; Optional = $false },
         [pscustomobject]@{ Test = 'Test-Studio'; Name = 'Roblox Studio'; Optional = $false },
-        [pscustomobject]@{ Test = 'Test-Mcp'; Name = "Studio's MCP server"; Optional = $false },
-        [pscustomobject]@{ Test = 'Test-Pillow'; Name = 'Pillow and NumPy'; Optional = $true },
+        [pscustomobject]@{ Test = 'Test-Mcp'; Name = 'Studio link (MCP server)'; Optional = $false },
+        [pscustomobject]@{ Test = 'Test-Pillow'; Name = 'Picture add-ons (Pillow and NumPy)'; Optional = $true },
         [pscustomobject]@{ Test = 'Test-GitHub'; Name = 'GitHub backup'; Optional = $true })
     $list
 }
@@ -2014,6 +2015,90 @@ function New-Button([string]$Text, $Tag = $null) {
     $b
 }
 
+function New-MainButton([string]$Text, $Tag = $null) {
+    # the one button a page is for (Start making my game, Keep building): bigger, bold and filled with blue in both
+    # modes, so it stands out from the other buttons (Update-MainButton)
+    $b = New-Button $Text $Tag
+    $b.Name = 'rgt-main'
+    $b.Font = New-Object System.Drawing.Font($script:BaseFont.FontFamily, (F 11), [System.Drawing.FontStyle]::Bold)
+    $b.Padding = New-Object System.Windows.Forms.Padding((S 12), (S 4), (S 12), (S 4))
+    $b.Add_EnabledChanged({ param($sender, $e) Update-MainButton $sender })
+    $b
+}
+
+function Update-MainButton($b) {
+    # blue while it can be pressed; while it can't, the theme's plain button colours, so it looks switched off
+    $blue = [System.Drawing.Color]::FromArgb(0, 95, 184)
+    $b.FlatStyle = 'Flat'
+    $b.UseVisualStyleBackColor = $false
+    if ($b.Enabled) {
+        $b.BackColor = $blue
+        $b.ForeColor = [System.Drawing.Color]::White
+        $b.FlatAppearance.BorderColor = $blue
+        $b.FlatAppearance.MouseOverBackColor = [System.Drawing.Color]::FromArgb(0, 112, 214)
+        $b.FlatAppearance.MouseDownBackColor = [System.Drawing.Color]::FromArgb(0, 78, 152)
+    } else {
+        $b.BackColor = $script:Palette.Surface
+        $b.ForeColor = $script:Palette.Text
+        $b.FlatAppearance.BorderColor = $script:Palette.Border
+    }
+}
+
+function Show-MoreMenu($Button, $Items) {
+    # a small menu under a "More" button. $Items holds Act entries, and $null for a dividing line. It is made
+    # each time it opens, so it has the current text size and theme.
+    $m = New-Object System.Windows.Forms.ContextMenuStrip
+    $m.ShowImageMargin = $false
+    $m.Font = $script:BaseFont
+    if ($script:Dark) {
+        try {
+            if (-not ('RGT.MenuColours' -as [type])) {
+                Add-Type -ReferencedAssemblies System.Windows.Forms, System.Drawing -TypeDefinition @'
+using System.Drawing;
+using System.Windows.Forms;
+namespace RGT {
+    public class MenuColours : ProfessionalColorTable {
+        Color back, hover, border;
+        public MenuColours(Color b, Color h, Color e) { back = b; hover = h; border = e; UseSystemColors = false; }
+        public override Color ButtonSelectedHighlight { get { return hover; } }
+        public override Color ButtonSelectedBorder { get { return hover; } }
+        public override Color ButtonSelectedGradientBegin { get { return hover; } }
+        public override Color ButtonSelectedGradientMiddle { get { return hover; } }
+        public override Color ButtonSelectedGradientEnd { get { return hover; } }
+        public override Color MenuItemPressedGradientBegin { get { return border; } }
+        public override Color MenuItemPressedGradientEnd { get { return border; } }
+        public override Color ToolStripDropDownBackground { get { return back; } }
+        public override Color MenuBorder { get { return border; } }
+        public override Color MenuItemBorder { get { return hover; } }
+        public override Color MenuItemSelected { get { return hover; } }
+        public override Color MenuItemSelectedGradientBegin { get { return hover; } }
+        public override Color MenuItemSelectedGradientEnd { get { return hover; } }
+        public override Color ImageMarginGradientBegin { get { return back; } }
+        public override Color ImageMarginGradientMiddle { get { return back; } }
+        public override Color ImageMarginGradientEnd { get { return back; } }
+        public override Color SeparatorDark { get { return border; } }
+        public override Color SeparatorLight { get { return back; } }
+    }
+}
+'@
+            }
+            $P = $script:Palette
+            $m.Renderer = New-Object System.Windows.Forms.ToolStripProfessionalRenderer((New-Object RGT.MenuColours($P.Surface, $P.Hover, $P.Border)))
+            $m.BackColor = $P.Surface
+            $m.ForeColor = $P.Text
+        } catch {}
+    }
+    foreach ($a in $Items) {
+        if ($null -eq $a) { [void]$m.Items.Add((New-Object System.Windows.Forms.ToolStripSeparator)); continue }
+        $it = New-Object System.Windows.Forms.ToolStripMenuItem($a.Text)
+        $it.Tag = $a
+        if ($script:Dark) { $it.ForeColor = $script:Palette.Text }
+        $it.Add_Click({ param($sender, $e) Invoke-ActionSafe $sender.Tag })
+        [void]$m.Items.Add($it)
+    }
+    $m.Show($Button, (New-Object System.Drawing.Point(0, $Button.Height)))
+}
+
 function Set-RowCentred($Flow) {
     # A side-by-side row lines its controls up by their top edges, and boxes, buttons, tick boxes and text are
     # different heights. This moves each one down so they share the row's middle line, again whenever the row is
@@ -2140,6 +2225,8 @@ function Set-ControlTheme($c) {
         $c.BackColor = $P.Page
     } elseif ($c.Name -eq 'rgt-nav') {
         # the page buttons: Update-Nav
+    } elseif ($c.Name -eq 'rgt-main') {
+        Update-MainButton $c
     } elseif ($c -is [System.Windows.Forms.Button]) {
         if ($dark) {
             $c.FlatStyle = 'Flat'
@@ -2222,6 +2309,14 @@ function Update-WrapWidths {
     if (-not $script:Pages -or $script:PageIndex -ge $script:Pages.Count) { return }
     $page = $script:Pages[$script:PageIndex]
     $right = $page.ClientSize.Width - $page.Padding.Right - [System.Windows.Forms.SystemInformation]::VerticalScrollBarWidth - (S 8)
+    # page 1's text keeps room for the widest set of buttons beside it (a Reserve of 'grid')
+    $gridRes = 0
+    if ($script:Grid) {
+        foreach ($k in $script:Grid.Controls) {
+            # the width the buttons need, not the width they have (a too-narrow column cuts them off)
+            if ($script:Grid.GetColumn($k) -eq 2) { $gridRes = [Math]::Max($gridRes, $k.PreferredSize.Width + $k.Margin.Horizontal) }
+        }
+    }
     $stack = New-Object System.Collections.Stack
     foreach ($k in $page.Controls) { $stack.Push($k) }
     while ($stack.Count) {
@@ -2239,17 +2334,39 @@ function Update-WrapWidths {
         $p = $c.Parent
         while ($p -and $p -ne $page) { $x += $p.Left; $p = $p.Parent }
         $w = [int][Math]::Max((S 200), [Math]::Min($c.Tag.Wrap, $right - $x))
-        if ($fit) { $w = [int][Math]::Max((S 200), [Math]::Min($c.Tag.Wrap, $right - $x - $c.Tag.Reserve)) }
-        if ($line -or $fit) { if ($c.Width -ne $w) { $c.Width = $w } }
+        if ($fit) {
+            $res = $c.Tag.Reserve
+            if ($res -eq 'grid') { $res = $gridRes }
+            $w = [int][Math]::Max((S 200), [Math]::Min($c.Tag.Wrap, $right - $x - $res))
+        }
+        if ($fit -and $c -is [System.Windows.Forms.Label]) {
+            if ($c.MaximumSize.Width -ne $w) { $c.MaximumSize = New-Object System.Drawing.Size($w, $c.MaximumSize.Height) }
+        }
+        elseif ($line -or $fit) { if ($c.Width -ne $w) { $c.Width = $w } }
         elseif ($c.MaximumSize.Width -ne $w) { $c.MaximumSize = New-Object System.Drawing.Size($w, $c.MaximumSize.Height) }
     }
 }
 
 function Select-Page([int]$Index) {
-    $script:PageIndex = $Index
-    for ($i = 0; $i -lt $script:Pages.Count; $i++) { $script:Pages[$i].Visible = ($i -eq $Index) }
-    Update-Nav
-    Update-WrapWidths
+    # A page that was hidden is laid out again when it is shown: about 20 passes for page 1's rows, each moving
+    # controls that are already on screen, which shows as a flicker. So the pages stop drawing (WM_SETREDRAW)
+    # until the new page is ready, and it is then drawn once.
+    $body = $script:Body
+    $pause = $body -and $body.IsHandleCreated
+    if ($pause) { [void][RGT.Native]::SendMessage($body.Handle, 0x000B, [IntPtr]::Zero, [IntPtr]::Zero) }
+    try {
+        $script:PageIndex = $Index
+        # the old page goes first, so the two are never shown together
+        for ($i = 0; $i -lt $script:Pages.Count; $i++) { if ($i -ne $Index) { $script:Pages[$i].Visible = $false } }
+        $script:Pages[$Index].Visible = $true
+        Update-Nav
+        Update-WrapWidths
+    } finally {
+        if ($pause) {
+            [void][RGT.Native]::SendMessage($body.Handle, 0x000B, [IntPtr]1, [IntPtr]::Zero)
+            $body.Refresh()
+        }
+    }
     if ($Index -eq 1) { Update-StudioLabel }
     if ($Index -eq 2 -and -not $script:Busy) { Show-Games }
 }
@@ -2321,9 +2438,14 @@ function Set-CheckRow([int]$i, $r) {
     $text = New-Flow
     $title = $r.Name
     if ($r.Optional) { $title += '   (optional)' }
-    $text.Controls.Add((New-Label $title (S 540) -Bold))
-    $text.Controls.Add((New-Label $r.Detail (S 540)))
-    $text.Margin = New-Object System.Windows.Forms.Padding(0, 0, 0, (S 10))
+    # the text column is only as wide as its text, so the buttons sit right beside it
+    $tl = New-Label $title (S 620) -Bold
+    $dl = New-Label $r.Detail (S 620)
+    $dl.Margin = New-Object System.Windows.Forms.Padding((S 3), 0, (S 3), (S 3))
+    foreach ($l in $tl, $dl) { $l.Tag = @{ Wrap = (S 620); Reserve = 'grid' } }
+    $text.Controls.Add($tl)
+    $text.Controls.Add($dl)
+    $text.Margin = New-Object System.Windows.Forms.Padding(0, 0, 0, (S 8))
     $btns = New-Flow 'LeftToRight'
     foreach ($a in $r.Actions) { $btns.Controls.Add((New-Button $a.Text $a)) }
     $g.Controls.Add($glyph, 0, $i)
@@ -2349,8 +2471,14 @@ function Update-StudioLabel {
     }
 }
 
+function Get-GenreIndex {
+    # the genre box's first line is "Choose a genre...", so genre k is line k + 1. -1: none chosen yet;
+    # $script:Genres.Count: My own idea.
+    $script:GenreBox.SelectedIndex - 1
+}
+
 function Update-GenreText {
-    $i = $script:GenreBox.SelectedIndex
+    $i = Get-GenreIndex
     $own = ($i -ge $script:Genres.Count)
     $script:OwnLabel.Visible = $own
     $script:OwnBox.Visible = $own
@@ -2360,15 +2488,30 @@ function Update-GenreText {
 function Select-RandomGenre {
     $n = $script:Genres.Count
     if ($n -eq 0) { return }
-    $cur = $script:GenreBox.SelectedIndex
+    $cur = Get-GenreIndex
     do { $pick = Get-Random -Maximum $n } while ($n -gt 1 -and $pick -eq $cur)
-    $script:GenreBox.SelectedIndex = $pick
+    $script:GenreBox.SelectedIndex = $pick + 1
+}
+
+function Show-CheckRow([string]$Key) {
+    # opens page 1 and scrolls to one check's row (the GitHub note on page 2 uses it)
+    Select-Page 0
+    $all = @($script:Results)   # in the same order as page 1's rows
+    for ($k = 0; $k -lt $all.Count; $k++) {
+        if ($all[$k].Key -eq $Key) {
+            $c = $script:Grid.GetControlFromPosition(1, $k)
+            if ($c) { $script:GridScroll.ScrollControlIntoView($c) }
+            return
+        }
+    }
 }
 
 function Update-StartPage {
     if ($script:GenreBox.Items.Count -eq 0 -and $script:Genres.Count -gt 0) {
+        [void]$script:GenreBox.Items.Add('Choose a genre...')
         foreach ($x in $script:Genres) { [void]$script:GenreBox.Items.Add($x.Name) }
         [void]$script:GenreBox.Items.Add('My own idea (type it below)')
+        $script:GenreBox.SelectedIndex = 0
     }
     # a template the window downloads is always the master copy (it has TEMPLATE_MASTER.txt)
     $script:IsMaster = $true
@@ -2388,11 +2531,12 @@ function Update-StartPage {
     $gh = Get-Result github
     $ghOk = ($gh -and $gh.State -eq 'ok')
     Set-CheckUsable $script:GhCheck $ghOk
+    $script:GhGo.Visible = -not $ghOk
     if (-not $ghOk) {
         $script:GhCheck.Checked = $false
-        $script:GhNote.Text = 'Set up the GitHub backup on page 1 to use this. Without it, your game folder is only on this PC (the game itself is still saved to your Roblox account).'
+        $script:GhNote.Text = 'Needs the GitHub backup from page 1. Without it, the game folder is only on this PC.'
     } else {
-        $script:GhNote.Text = 'Keep it private: it holds your game''s server scripts, which cheaters could study.'
+        $script:GhNote.Text = 'Keep it private: cheaters could study your game''s server scripts.'
     }
     Update-StudioLabel
 }
@@ -2413,12 +2557,22 @@ function Show-Games {
     foreach ($c in @($flow.Controls)) { $c.Dispose() }
     $flow.Controls.Clear()
     if ($blocked) {
-        $n = New-Label ('Finish these on page 1 before building: ' + ($blocked -join ', ') + '.') $W -Bold
+        $brow = New-Flow 'LeftToRight'
+        $n = New-Label ('Finish these on page 1 before building: ' + ($blocked -join ', ') + '.') ($W - (S 160)) -Bold
         $n.ForeColor = Get-StateColour 'bad'
-        $flow.Controls.Add($n)
+        $go = New-Button 'Go to page 1'
+        $go.Add_Click({ Select-Page 0 })
+        $brow.Controls.Add($n)
+        $brow.Controls.Add($go)
+        Set-RowCentred $brow
+        $flow.Controls.Add($brow)
     }
     if (-not $games) {
-        $flow.Controls.Add((New-Label 'No games yet. Start one on page 2. Games you made before can be added with Add a game folder.' $W))
+        $flow.Controls.Add((New-Label 'No games yet. Games you made before can be added with Add a game folder (above).' $W))
+        $new = New-MainButton 'Start a new game'
+        $new.Margin = New-Object System.Windows.Forms.Padding((S 3), (S 10), (S 3), (S 3))
+        $new.Add_Click({ Select-Page 1 })
+        $flow.Controls.Add($new)
     }
     # games waiting for you first, then the others by name; unfinished and missing folders last
     $items = @(foreach ($g in $games) {
@@ -2487,33 +2641,41 @@ function Show-Games {
                 $flow.Controls.Add((New-Label 'The last session left unfinished work. Claude picks it up first when you press Keep building.' $W))
             }
         }
+        # Keep building first and in blue, then the two everyday buttons; the rest are in the More menu
         $row = New-Flow 'LeftToRight'
         $row.WrapContents = $true
         $row.MaximumSize = New-Object System.Drawing.Size($W, 0)
+        $more = @()
         if ($i.Kind -eq 'game') {
-            $b = New-Button 'Keep building' (Act 'Keep building' 'game-build' $i.Path)
-            $b.Font = New-Object System.Drawing.Font($script:BaseFont.FontFamily, (F 10), [System.Drawing.FontStyle]::Bold)
+            $b = New-MainButton 'Keep building' (Act 'Keep building' 'game-build' $i.Path)
             $b.Enabled = (-not $blocked)
             $row.Controls.Add($b)
+        }
+        if ($placeId) { $row.Controls.Add((New-Button 'Open in Studio' (Act 'Open in Studio' 'game-studio' $i.Path))) }
+        if ($i.Kind) { $row.Controls.Add((New-Button 'Open folder' (Act 'Open folder' 'game-folder' $i.Path))) }
+        if ($i.Kind -eq 'game' -and (Test-Path -LiteralPath (Join-Path $i.Path 'store_page'))) { $more += Act 'Store page' 'game-store' $i.Path }
+        if ($i.GitHub) { $more += Act 'GitHub page' 'game-github' $i.GitHub }
+        if ($i.Kind -eq 'game') {
+            $more += Act 'Make desktop shortcut' 'game-shortcut' $i.Path
+            $more += Act 'Back up to ZIP...' 'game-zip' @{ Path = $i.Path; Name = $i.Name }
+            $more += Act 'Move folder...' 'game-move' $i.Path
+        }
+        if ($more) { $more += $null }
+        $more += Act 'Remove from list' 'game-remove' $i.Path
+        $mb = New-Button ('More ' + [char]0x25BE)
+        $mb.Tag = @{ Items = $more }
+        $mb.Add_Click({ param($sender, $e) if (-not $script:Busy) { Show-MoreMenu $sender $sender.Tag.Items } })
+        $row.Controls.Add($mb)
+        if ($i.Kind -eq 'game') {
             $rc = New-Object System.Windows.Forms.CheckBox
             $rc.Text = 'Remote Control'
             $rc.AutoSize = $true
             $rc.Checked = $g.Remote
             $rc.Tag = $i.Path
-            $rc.Margin = New-Object System.Windows.Forms.Padding((S 6), 0, (S 6), 0)
+            $rc.Margin = New-Object System.Windows.Forms.Padding((S 14), 0, (S 6), 0)
             $rc.Add_CheckedChanged({ param($sender, $e) Set-GameSetting $sender.Tag 'Remote' $sender.Checked })
             $row.Controls.Add($rc)
         }
-        if ($placeId) { $row.Controls.Add((New-Button 'Open in Studio' (Act 'Open in Studio' 'game-studio' $i.Path))) }
-        if ($i.Kind) { $row.Controls.Add((New-Button 'Open folder' (Act 'Open folder' 'game-folder' $i.Path))) }
-        if ($i.Kind -eq 'game') { $row.Controls.Add((New-Button 'Move folder...' (Act 'Move folder' 'game-move' $i.Path))) }
-        if ($i.GitHub) { $row.Controls.Add((New-Button 'GitHub page' (Act 'GitHub page' 'game-github' $i.GitHub))) }
-        if ($i.Kind -eq 'game' -and (Test-Path -LiteralPath (Join-Path $i.Path 'store_page'))) {
-            $row.Controls.Add((New-Button 'Store page' (Act 'Store page' 'game-store' $i.Path)))
-        }
-        if ($i.Kind -eq 'game') { $row.Controls.Add((New-Button 'Make desktop shortcut' (Act 'Make desktop shortcut' 'game-shortcut' $i.Path))) }
-        if ($i.Kind -eq 'game') { $row.Controls.Add((New-Button 'Back up to ZIP...' (Act 'Back up to ZIP' 'game-zip' @{ Path = $i.Path; Name = $i.Name }))) }
-        $row.Controls.Add((New-Button 'Remove from list' (Act 'Remove from list' 'game-remove' $i.Path)))
         Set-RowCentred $row
         $flow.Controls.Add($row)
         $line = New-Line $W
@@ -2556,7 +2718,7 @@ function Test-GameFolder([string]$Text) {
 }
 
 function Start-Setup {
-    $i = $script:GenreBox.SelectedIndex
+    $i = Get-GenreIndex
     if ($i -lt 0) { Show-Info 'Pick a genre first, or press "Pick a random one".'; return }
     if ($i -lt $script:Genres.Count) { $genre = $script:Genres[$i].Name; $src = 'list' }
     else {
@@ -2616,7 +2778,8 @@ function Show-Main {
     try { $form.Icon = [System.Drawing.Icon]::FromHandle((New-AppBitmap (S 32)).GetHicon()) } catch {}
     $form.StartPosition = 'CenterScreen'
     $wa = [System.Windows.Forms.Screen]::PrimaryScreen.WorkingArea
-    $form.Size = New-Object System.Drawing.Size([Math]::Min((S 960), $wa.Width), [Math]::Min((S 800), $wa.Height))
+    # tall enough for every row of page 1 on most screens
+    $form.Size = New-Object System.Drawing.Size([Math]::Min((S 960), $wa.Width), [Math]::Min((S 880), $wa.Height))
     $form.MinimumSize = New-Object System.Drawing.Size([Math]::Min((S 720), $wa.Width), [Math]::Min((S 500), $wa.Height))
 
     # the bar along the bottom: what the window is doing on the left (a plain label rather than a StatusStrip,
@@ -2657,10 +2820,12 @@ function Show-Main {
     $grid.AutoSize = $true
     $grid.AutoSizeMode = 'GrowAndShrink'
     $grid.ColumnCount = 3
+    # the text column is as wide as its text and the buttons come straight after it, with no gap between them
     [void]$grid.ColumnStyles.Add((New-Object System.Windows.Forms.ColumnStyle('Absolute', (S 36))))
-    [void]$grid.ColumnStyles.Add((New-Object System.Windows.Forms.ColumnStyle('Percent', 100)))
     [void]$grid.ColumnStyles.Add((New-Object System.Windows.Forms.ColumnStyle('AutoSize')))
+    [void]$grid.ColumnStyles.Add((New-Object System.Windows.Forms.ColumnStyle('Percent', 100)))
     $script:Grid = $grid
+    $script:GridScroll = $gscroll
     $gscroll.Controls.Add($grid)
     $l1.Controls.Add($gscroll, 0, 1)
     $bar = New-Flow 'LeftToRight'
@@ -2679,20 +2844,24 @@ function Show-Main {
     $p2 = New-Object System.Windows.Forms.Panel
     $p2.Text = '2. Start a new game'
     $p2.Padding = New-Object System.Windows.Forms.Padding((S 10))
+    # the choices scroll; the Start button stays in view at the bottom
+    $l2 = New-Object System.Windows.Forms.TableLayoutPanel
+    $l2.Dock = 'Fill'
+    $l2.ColumnCount = 1
+    $l2.RowCount = 2
+    [void]$l2.RowStyles.Add((New-Object System.Windows.Forms.RowStyle('Percent', 100)))
+    [void]$l2.RowStyles.Add((New-Object System.Windows.Forms.RowStyle('AutoSize')))
     $scroll = New-Object System.Windows.Forms.Panel
     $scroll.Dock = 'Fill'
     $scroll.AutoScroll = $true
     $flow = New-Flow
     $scroll.Controls.Add($flow)
-    $p2.Controls.Add($scroll)
+    $l2.Controls.Add($scroll, 0, 0)
+    $p2.Controls.Add($l2)
     $H = 11.5
 
-    $script:StartNote = New-Label '' $W -Bold
-    $script:StartNote.ForeColor = Get-StateColour 'bad'
-    $flow.Controls.Add($script:StartNote)
-
     $flow.Controls.Add((New-Label '1. What kind of game?' $W -Bold -Size $H))
-    $flow.Controls.Add((New-Label 'Pick a genre, press the button for a random one (press it again to reroll), or type your own idea. Claude then invents an original game for it and shows you the idea before it builds anything.' $W))
+    $flow.Controls.Add((New-Label 'Pick a genre or type your own idea. Claude invents an original game for it and shows you the idea before it builds anything.' $W))
     $row = New-Flow 'LeftToRight'
     $script:GenreBox = New-Object System.Windows.Forms.ComboBox
     $script:GenreBox.DropDownStyle = 'DropDownList'
@@ -2719,7 +2888,7 @@ function Show-Main {
 
     $script:FolderPanel = New-Flow
     $script:FolderPanel.Controls.Add((New-Label '2. Where should the game go?' $W -Bold -Size $H))
-    $script:FolderPanel.Controls.Add((New-Label 'Your game gets its own folder inside this one, named after the game. The template stays as it is, so you can make more games from it.' $W))
+    $script:FolderPanel.Controls.Add((New-Label 'Your game gets its own folder in here, named after the game.' $W))
     $frow = New-Flow 'LeftToRight'
     $script:FolderBox = New-Object System.Windows.Forms.TextBox
     $script:FolderBox.Width = S 560
@@ -2748,21 +2917,27 @@ function Show-Main {
     $script:GhCheck.AutoSize = $true
     $script:GhCheck.Checked = $true
     $flow.Controls.Add($script:GhCheck)
-    $script:GhNote = New-Label '' $W
-    $flow.Controls.Add($script:GhNote)
+    $ghRow = New-Flow 'LeftToRight'
+    $script:GhNote = New-Label '' ($W - (S 220))
+    $script:GhGo = New-Button 'Set up GitHub backup'
+    $script:GhGo.Add_Click({ Show-CheckRow 'github' })
+    $ghRow.Controls.Add($script:GhNote)
+    $ghRow.Controls.Add($script:GhGo)
+    Set-RowCentred $ghRow
+    $flow.Controls.Add($ghRow)
     $script:RcCheck = New-Object System.Windows.Forms.CheckBox
     $script:RcCheck.Text = 'Turn on Remote Control when Claude builds this game'
     $script:RcCheck.AutoSize = $true
     $script:RcCheck.Checked = (Get-Settings).RemoteDefault
     $flow.Controls.Add($script:RcCheck)
-    $flow.Controls.Add((New-Label ('Lets you answer Claude from the Claude app on your phone while it builds, so the build doesn''t sit waiting until you''re back. ' +
-        'Your PC must stay on with the Claude window open. Anyone signed in to your Claude account can watch and steer the session, so keep that account safe (see Staying safe). You can change it later on the My games page.') $W))
+    $flow.Controls.Add((New-Label ('Answer Claude from the Claude app on your phone while it builds (your PC stays on). ' +
+        'Anyone signed in to your Claude account can steer it, so keep that account safe.') $W))
     $script:ScCheck = New-Object System.Windows.Forms.CheckBox
     $script:ScCheck.Text = 'Also put a "Keep Building" shortcut for the game on my desktop'
     $script:ScCheck.AutoSize = $true
     $script:ScCheck.Checked = $false
     $flow.Controls.Add($script:ScCheck)
-    $flow.Controls.Add((New-Label 'Handy if you''d rather start from your desktop. One double-click opens Claude in the game folder and carries on with the next task, without opening this app first. The Keep building button on the My games page does the same thing.' $W))
+    $flow.Controls.Add((New-Label 'A double-click carries on building the game, without opening this app first.' $W))
 
     $flow.Controls.Add((New-Label '4. Before you start' $W -Bold -Size $H))
     $srow = New-Flow 'LeftToRight'
@@ -2772,22 +2947,37 @@ function Show-Main {
     $srow.Controls.Add($openStudio)
     Set-RowCentred $srow
     $flow.Controls.Add($srow)
-    $flow.Controls.Add((New-Label ('Open Roblox Studio with a new Baseplate (File > New > Baseplate) before you start, so Claude can connect to it.' + "`n`n" +
+    $ask = New-Label ('Open a new Baseplate in Studio (File > New > Baseplate), so Claude can connect to it.' + "`n`n" +
         'A Claude window opens. The first time, it may ask:' + "`n" +
-        '   - Do you trust the files in this folder? Choose Yes.' + "`n" +
-        '   - Use the Roblox_Studio MCP server? Choose Yes. Don''t choose the option for all future MCP servers.' + "`n" +
-        'Then answer Claude''s questions with the arrow keys and Enter, or type your own answer. Sometimes it asks "Do you want to proceed?" before a command: see Staying safe.' + "`n`n" +
-        'Leave the Claude window open while it works. Closing it stops Claude partway through.') $W))
-    $script:StartButton = New-Button 'Start making my game'
+        '   - Do you trust the files in this folder? Choose Yes.') $W
+    $ask.Margin = New-Object System.Windows.Forms.Padding((S 3), (S 3), (S 3), 0)
+    $flow.Controls.Add($ask)
+    # the one answer where the wrong choice matters, so it stands out (it reads as the next line of the list above)
+    $mcpWarn = New-Label '   - Use the Roblox_Studio MCP server? Choose Yes, not the option for all future MCP servers.' $W -Bold
+    $mcpWarn.ForeColor = Get-StateColour 'warn'
+    $mcpWarn.Margin = New-Object System.Windows.Forms.Padding((S 3), 0, (S 3), (S 3))
+    $flow.Controls.Add($mcpWarn)
+    $flow.Controls.Add((New-Label ('Answer Claude with the arrow keys and Enter. If it asks "Do you want to proceed?", the Staying safe page says when to choose Yes.' + "`n`n" +
+        'Leave the Claude window open until it says it has finished.') $W))
+
+    # the bottom of page 2, always in view
+    $foot = New-Flow 'LeftToRight'
+    $foot.Margin = New-Object System.Windows.Forms.Padding(0, (S 8), 0, 0)
+    $script:StartButton = New-MainButton 'Start making my game'
     $script:StartButton.Font = New-Object System.Drawing.Font($script:BaseFont.FontFamily, (F 12), [System.Drawing.FontStyle]::Bold)
-    $script:StartButton.Margin = New-Object System.Windows.Forms.Padding((S 3), (S 14), (S 3), (S 14))
     $script:StartButton.Enabled = $false   # until the checks have run (Update-StartPage)
     $script:StartButton.Add_Click({ if ($script:Busy) { return }; try { Start-Setup } catch { Show-Info "Something went wrong: $($_.Exception.Message)" 'Error' } })
-    $flow.Controls.Add($script:StartButton)
+    $script:StartNote = New-Label '' ($W - (S 260)) -Bold
+    $script:StartNote.ForeColor = Get-StateColour 'bad'
+    $script:StartNote.Margin = New-Object System.Windows.Forms.Padding((S 10), (S 3), (S 3), (S 3))
+    $foot.Controls.Add($script:StartButton)
+    $foot.Controls.Add($script:StartNote)
+    Set-RowCentred $foot
+    $l2.Controls.Add($foot, 0, 1)
 
     # page 3: my games
     $pg = New-Object System.Windows.Forms.Panel
-    $pg.Text = '3. My games'
+    $pg.Text = 'My games'
     $pg.Padding = New-Object System.Windows.Forms.Padding((S 10))
     $lg = New-Object System.Windows.Forms.TableLayoutPanel
     $lg.Dock = 'Fill'
@@ -2796,9 +2986,8 @@ function Show-Main {
     [void]$lg.RowStyles.Add((New-Object System.Windows.Forms.RowStyle('AutoSize')))
     [void]$lg.RowStyles.Add((New-Object System.Windows.Forms.RowStyle('Percent', 100)))
     $top = New-Flow
-    $top.Controls.Add((New-Label ('Every game you made from the template. Keep building opens Claude in the game''s folder and carries on with the next task, ' +
-        'the same as a game''s Keep Building shortcut. "Waiting for you" means the next item is a check only you can do, such as playing the game for the fun check.' + "`n`n" +
-        'Leave the Claude window open while it works: it tells you when it stops. If you close it by mistake, keep Roblox Studio open and press Keep building again.') $W))
+    $top.Controls.Add((New-Label ('Keep building opens Claude and carries on with the next task. "Waiting for you" means the next task is yours, such as playing the game to check it is fun.' + "`n" +
+        'Leave the Claude window open while it works. If you close it by mistake, press Keep building again.') $W))
     $gbar = New-Flow 'LeftToRight'
     $gbar.Controls.Add((New-Button 'Refresh' (Act 'Refresh' 'games-refresh')))
     $gbar.Controls.Add((New-Button 'Add a game folder...' (Act 'Add a game folder' 'games-add')))
@@ -2815,7 +3004,7 @@ function Show-Main {
 
     # page 4: safety
     $p3 = New-Object System.Windows.Forms.Panel
-    $p3.Text = '4. Staying safe'
+    $p3.Text = 'Staying safe'
     $p3.Padding = New-Object System.Windows.Forms.Padding((S 10))
     $scroll3 = New-Object System.Windows.Forms.Panel
     $scroll3.Dock = 'Fill'
@@ -2870,10 +3059,11 @@ function Show-Main {
     $nav.Padding = New-Object System.Windows.Forms.Padding((S 8), (S 6), (S 8), 0)
     $script:NavBar = $nav
     $navRow = New-Flow 'LeftToRight'
+    $tips = New-Object System.Windows.Forms.ToolTip
     $script:NavButtons = @()
     for ($i = 0; $i -lt $script:Pages.Count; $i++) {
-        # labels rather than buttons, so the open page has no focus outline. Ctrl+PageDown and Ctrl+PageUp change
-        # page from the keyboard (the window's KeyDown below).
+        # labels rather than buttons, so the open page has no focus outline. Alt+1 to Alt+4, Ctrl+PageDown and
+        # Ctrl+PageUp change page from the keyboard (the window's KeyDown below); the tooltip says so.
         $b = New-Object System.Windows.Forms.Label
         $b.Name = 'rgt-nav'
         $b.Text = $script:Pages[$i].Text
@@ -2886,6 +3076,7 @@ function Show-Main {
         $b.Add_Click({ param($sender, $e) if (-not $script:Busy -or $script:Checking) { Select-Page ([int]$sender.Tag) } })
         $b.Add_MouseEnter({ param($sender, $e) if ([int]$sender.Tag -ne $script:PageIndex) { $sender.BackColor = $script:Palette.Hover } })
         $b.Add_MouseLeave({ Update-Nav })
+        $tips.SetToolTip($b, "Keyboard: Alt+$($i + 1), or Ctrl+PageDown and Ctrl+PageUp")
         $navRow.Controls.Add($b)
         $script:NavButtons += $b
     }
@@ -2923,12 +3114,26 @@ function Show-Main {
     $form.KeyPreview = $true
     $form.Add_KeyDown({
         param($sender, $e)
-        if (-not $e.Control -or ($script:Busy -and -not $script:Checking)) { return }
+        if ($script:Busy -and -not $script:Checking) { return }
+        $n = $script:Pages.Count
+        if ($e.Alt -and -not $e.Control) {
+            # Alt+1 to Alt+4 (top row or number pad)
+            $k = [int]$e.KeyCode
+            $to = -1
+            if ($k -ge 49 -and $k -le 57) { $to = $k - 49 }
+            if ($k -ge 97 -and $k -le 105) { $to = $k - 97 }
+            if ($to -ge 0 -and $to -lt $n) {
+                Select-Page $to
+                $e.Handled = $true
+                $e.SuppressKeyPress = $true
+            }
+            return
+        }
+        if (-not $e.Control) { return }
         $d = 0
         if ($e.KeyCode -eq 'Next') { $d = 1 }
         if ($e.KeyCode -eq 'Prior') { $d = -1 }
         if ($d) {
-            $n = $script:Pages.Count
             Select-Page (($script:PageIndex + $d + $n) % $n)
             $e.Handled = $true
             $e.SuppressKeyPress = $true
