@@ -746,6 +746,7 @@ function Set-TextSize([string]$Choice) {
     $script:Form.Font = $script:BaseFont
     foreach ($c in $own) { $c.Font = New-Object System.Drawing.Font($c.Font.FontFamily, [float]($c.Font.Size * $k), $c.Font.Style) }
     $script:Form.ResumeLayout()
+    Update-WrapWidths
 }
 
 function Invoke-Installer {
@@ -1062,6 +1063,15 @@ function Get-LatestAppVersion {
     [pscustomobject]@{ State = $state; Version = $v; Tag = $tag }
 }
 
+function Get-SumFromList([string]$Text) {
+    # RobloxGameMaker.exe's SHA-256 from a release's SHA256SUMS.txt, or $null
+    $want = $null
+    foreach ($line in ($Text -split "`n")) {
+        if ($line -match '^\s*([0-9a-fA-F]{64})\s+\*?RobloxGameMaker\.exe\s*$') { $want = $Matches[1].ToLower() }
+    }
+    $want
+}
+
 function Get-AppUpdate($Latest) {
     # Downloads the newer exe from its release on the official Releases page and checks it: its SHA-256 must match
     # the release's SHA256SUMS.txt and its version must be the release's. The path of the checked file in
@@ -1070,10 +1080,7 @@ function Get-AppUpdate($Latest) {
     $base = "$($script:ReleaseBase)/$($Latest.Tag)"
     $sums = Get-WebBytes "$base/SHA256SUMS.txt" 30 65536
     if (-not $sums) { return $null }
-    $want = $null
-    foreach ($line in ([Text.Encoding]::UTF8.GetString($sums) -split "`n")) {
-        if ($line -match '^\s*([0-9a-fA-F]{64})\s+\*?RobloxGameMaker\.exe\s*$') { $want = $Matches[1].ToLower() }
-    }
+    $want = Get-SumFromList ([Text.Encoding]::UTF8.GetString($sums))
     if (-not $want) { return $null }
     $exe = Get-WebBytes "$base/RobloxGameMaker.exe" 180 33554432
     if (-not $exe) { return $null }
@@ -1599,6 +1606,21 @@ function Get-UniverseId([string]$PlaceId) {
     $null
 }
 
+function Initialize-ZipType {
+    if ('RGT.Zip' -as [type]) { return }
+    Add-Type -ReferencedAssemblies System.IO.Compression, System.IO.Compression.FileSystem -TypeDefinition @'
+using System.IO.Compression;
+using System.Threading.Tasks;
+namespace RGT {
+    public static class Zip {
+        public static Task Make(string dir, string file) {
+            return Task.Run(() => ZipFile.CreateFromDirectory(dir, file, CompressionLevel.Optimal, true));
+        }
+    }
+}
+'@
+}
+
 function Save-GameZip([string]$Dir, [string]$Name, [string]$To = '') {
     # a dated ZIP of the whole game folder (its git history and the Studio backup file included), for people
     # without the GitHub backup. The zipping runs on another thread so the window keeps drawing.
@@ -1615,19 +1637,7 @@ function Save-GameZip([string]$Dir, [string]$Name, [string]$To = '') {
         $zip = $d.FileName
     }
     if (Test-Inside $zip $Dir) { Show-Info 'Save the backup outside the game folder, for example in Documents.'; return }
-    if (-not ('RGT.Zip' -as [type])) {
-        Add-Type -ReferencedAssemblies System.IO.Compression, System.IO.Compression.FileSystem -TypeDefinition @'
-using System.IO.Compression;
-using System.Threading.Tasks;
-namespace RGT {
-    public static class Zip {
-        public static Task Make(string dir, string file) {
-            return Task.Run(() => ZipFile.CreateFromDirectory(dir, file, CompressionLevel.Optimal, true));
-        }
-    }
-}
-'@
-    }
+    Initialize-ZipType
     Set-Busy $true "Backing up $Name... a big game can take a minute."
     $err = $null
     try {
@@ -2080,11 +2090,11 @@ function Update-ThemeChoice {
     $c = { param($r, $g, $b) [System.Drawing.Color]::FromArgb($r, $g, $b) }
     if ($script:Dark) {
         $script:Palette = @{ Back = (& $c 32 32 32); Page = (& $c 43 43 43); Surface = (& $c 58 58 58); Hover = (& $c 74 74 74)
-            Text = (& $c 240 240 240); Border = (& $c 95 95 95); Accent = (& $c 115 175 255) }
+            Text = (& $c 240 240 240); Border = (& $c 95 95 95); Accent = (& $c 115 175 255); Dim = (& $c 155 155 155) }
     } else {
         $script:Palette = @{ Back = [System.Drawing.SystemColors]::Control; Page = [System.Drawing.SystemColors]::Window
             Surface = [System.Drawing.SystemColors]::Window; Hover = (& $c 229 241 251); Text = [System.Drawing.SystemColors]::ControlText
-            Border = (& $c 204 204 204); Accent = (& $c 0 95 184) }
+            Border = (& $c 204 204 204); Accent = (& $c 0 95 184); Dim = (& $c 115 115 115) }
     }
 }
 
@@ -2145,6 +2155,17 @@ function Set-ControlTheme($c) {
             $c.ResetForeColor()
             $c.UseVisualStyleBackColor = $true
         }
+    } elseif ($c -is [System.Windows.Forms.CheckBox]) {
+        if (-not $c.AutoCheck) { $c.ForeColor = $P.Dim }
+        # flat in dark mode, so the box itself is dark too
+        if ($dark) {
+            $c.FlatStyle = 'Flat'
+            $c.FlatAppearance.BorderColor = $P.Border
+            $c.FlatAppearance.CheckedBackColor = $P.Surface
+            $c.FlatAppearance.MouseOverBackColor = $P.Hover
+        } else {
+            $c.FlatStyle = 'Standard'
+        }
     } elseif ($c -is [System.Windows.Forms.TextBox] -or $c -is [System.Windows.Forms.ComboBox]) {
         if ($dark) { $c.BackColor = $P.Surface; $c.ForeColor = $P.Text } else { $c.ResetBackColor(); $c.ResetForeColor() }
         if ($c -is [System.Windows.Forms.ComboBox]) {
@@ -2194,12 +2215,51 @@ function Update-Nav {
     }
 }
 
+function Update-WrapWidths {
+    # Text, lines and button rows are made for a full-size window. In a narrower one each is narrowed to fit (never
+    # widened past the width it was made with), so nothing is cut off or needs scrolling sideways. The width it was
+    # made with is kept in its Tag.
+    if (-not $script:Pages -or $script:PageIndex -ge $script:Pages.Count) { return }
+    $page = $script:Pages[$script:PageIndex]
+    $right = $page.ClientSize.Width - $page.Padding.Right - [System.Windows.Forms.SystemInformation]::VerticalScrollBarWidth - (S 8)
+    $stack = New-Object System.Collections.Stack
+    foreach ($k in $page.Controls) { $stack.Push($k) }
+    while ($stack.Count) {
+        $c = $stack.Pop()
+        foreach ($k in $c.Controls) { $stack.Push($k) }
+        $line = ($c.Name -eq 'rgt-line')
+        $fit = ($c.Tag -is [hashtable] -and $c.Tag.ContainsKey('Reserve'))
+        if (-not $line -and -not $fit -and $c.MaximumSize.Width -le 0) { continue }
+        if ($null -eq $c.Tag) {
+            $base = $c.MaximumSize.Width
+            if ($line) { $base = $c.Width }
+            $c.Tag = @{ Wrap = $base }
+        } elseif (-not ($c.Tag -is [hashtable] -and $c.Tag.ContainsKey('Wrap'))) { continue }
+        $x = $c.Left
+        $p = $c.Parent
+        while ($p -and $p -ne $page) { $x += $p.Left; $p = $p.Parent }
+        $w = [int][Math]::Max((S 200), [Math]::Min($c.Tag.Wrap, $right - $x))
+        if ($fit) { $w = [int][Math]::Max((S 200), [Math]::Min($c.Tag.Wrap, $right - $x - $c.Tag.Reserve)) }
+        if ($line -or $fit) { if ($c.Width -ne $w) { $c.Width = $w } }
+        elseif ($c.MaximumSize.Width -ne $w) { $c.MaximumSize = New-Object System.Drawing.Size($w, $c.MaximumSize.Height) }
+    }
+}
+
 function Select-Page([int]$Index) {
     $script:PageIndex = $Index
     for ($i = 0; $i -lt $script:Pages.Count; $i++) { $script:Pages[$i].Visible = ($i -eq $Index) }
     Update-Nav
+    Update-WrapWidths
     if ($Index -eq 1) { Update-StudioLabel }
     if ($Index -eq 2 -and -not $script:Busy) { Show-Games }
+}
+
+function Set-CheckUsable($Box, [bool]$On) {
+    # A tick box that can't be used yet stays enabled but won't tick, with its text in the theme's dim colour:
+    # Windows draws a disabled one's text engraved or dark grey, which can't be read in dark mode.
+    $Box.AutoCheck = $On
+    $Box.TabStop = $On
+    if ($On) { $Box.ResetForeColor() } else { $Box.ForeColor = $script:Palette.Dim }
 }
 
 function New-ProgressBar([int]$Done, [int]$Total, [int]$Width) {
@@ -2270,6 +2330,7 @@ function Set-CheckRow([int]$i, $r) {
     $g.Controls.Add($text, 1, $i)
     $g.Controls.Add($btns, 2, $i)
     $g.ResumeLayout()
+    Update-WrapWidths
 }
 
 function Update-CheckSummary {
@@ -2326,7 +2387,7 @@ function Update-StartPage {
 
     $gh = Get-Result github
     $ghOk = ($gh -and $gh.State -eq 'ok')
-    $script:GhCheck.Enabled = $ghOk
+    Set-CheckUsable $script:GhCheck $ghOk
     if (-not $ghOk) {
         $script:GhCheck.Checked = $false
         $script:GhNote.Text = 'Set up the GitHub backup on page 1 to use this. Without it, your game folder is only on this PC (the game itself is still saved to your Roblox account).'
@@ -2460,6 +2521,7 @@ function Show-Games {
         $flow.Controls.Add($line)
     }
     $flow.ResumeLayout()
+    Update-WrapWidths
     # new icons are fetched after the page is on screen, so a slow connection doesn't hold the page up. A newer
     # Show-Games (Refresh, Remove from list) starts a new round and this one stops.
     if ($later) {
@@ -2661,6 +2723,8 @@ function Show-Main {
     $frow = New-Flow 'LeftToRight'
     $script:FolderBox = New-Object System.Windows.Forms.TextBox
     $script:FolderBox.Width = S 560
+    # narrows in a small window, leaving room for the Browse button beside it
+    $script:FolderBox.Tag = @{ Wrap = (S 560); Reserve = (S 110) }
     $script:FolderBox.Text = Join-Path ([Environment]::GetFolderPath('MyDocuments')) 'Roblox Games'
     $browse = New-Button 'Browse...'
     $browse.Add_Click({
@@ -2796,6 +2860,7 @@ function Show-Main {
     $script:Body.Name = 'rgt-page'
     $script:Body.Dock = 'Fill'
     foreach ($p in $script:Pages) { $p.Dock = 'Fill'; $p.Visible = $false; $script:Body.Controls.Add($p) }
+    $script:Body.Add_Resize({ Update-WrapWidths })
     $nav = New-Object System.Windows.Forms.TableLayoutPanel
     $nav.Dock = 'Top'
     $nav.AutoSize = $true
@@ -2906,6 +2971,47 @@ function Invoke-SelfTest {
     "MCP test: [$($m.State)] $($m.Short)"
     "Clean: " + (Get-CleanText 'cosy "fishing" & farming; 100% fun! <b>')
     "Prompt: " + (Get-SetupPrompt 'Tycoon' 'list' 'C:\Users\x\Documents\Roblox Games' $false $true $false)
+    # Offline checks of things the window and updater rely on. The release workflow refuses to publish if a line
+    # says FAILED.
+    $say = { param($Name, $Ok, $Why) if ($Ok) { "Self-check ${Name}: ok" } else { "Self-check ${Name}: FAILED $Why" } }
+    # Copy details removes email addresses, the user folder and the user name
+    $keep = $script:Results
+    $script:Results = @([pscustomobject]@{ State = 'bad'; Name = 'Test'; Optional = $false
+            Detail = "Signed in as someone@example.com. Folder: $env:USERPROFILE\Documents\Roblox Games. User: $env:USERNAME" })
+    $d = Get-Diagnostics
+    $script:Results = $keep
+    $leak = ($d -match 'someone@') -or ($env:USERPROFILE -and $d.Contains($env:USERPROFILE)) -or
+        ($env:USERNAME.Length -ge 3 -and $d -match [regex]::Escape($env:USERNAME))
+    & $say 'Copy details hides private details' (-not $leak -and $d -match '<email>') 'a private detail was left in'
+    # one-click updates read SHA256SUMS.txt like this, and check the exe's version against the release's tag
+    $sums = $null
+    if ($AppExe) { $sums = Join-Path (Split-Path -Parent $AppExe) 'SHA256SUMS.txt' }
+    if ($sums -and (Test-Path -LiteralPath $sums)) {
+        $want = Get-SumFromList ([IO.File]::ReadAllText($sums))
+        $own = (Get-FileHash -LiteralPath $AppExe -Algorithm SHA256).Hash.ToLower()
+        & $say 'SHA256SUMS.txt matches this exe' ($want -and $want -eq $own) "it lists [$want], the exe is $own"
+    } else { 'Self-check SHA256SUMS.txt matches this exe: skipped (no SHA256SUMS.txt beside the exe)' }
+    if ($env:RGT_RELEASE_TAG -and $AppExe) {
+        $tag = ConvertTo-AppVersion $env:RGT_RELEASE_TAG
+        $mine = Get-ExeVersion $AppExe
+        & $say 'exe version matches the tag' ($tag -and $mine -and (Format-AppVersion $tag) -eq (Format-AppVersion $mine)) "tag $env:RGT_RELEASE_TAG, exe $mine"
+    }
+    # Back up to ZIP
+    $tmp = Join-Path ([IO.Path]::GetTempPath()) ('rgt-selftest-' + [guid]::NewGuid().ToString('N'))
+    try {
+        $src = Join-Path $tmp 'My Game'
+        New-Item -ItemType Directory -Force -Path (Join-Path $src 'empty') | Out-Null
+        [IO.File]::WriteAllText((Join-Path $src 'CLAUDE.md'), 'test')
+        Initialize-ZipType
+        $zip = Join-Path $tmp 'backup.zip'
+        [RGT.Zip]::Make($src, $zip).Wait()
+        Add-Type -AssemblyName System.IO.Compression.FileSystem
+        $z = [IO.Compression.ZipFile]::OpenRead($zip)
+        $names = @($z.Entries | ForEach-Object { $_.FullName -replace '\\', '/' })
+        $z.Dispose()
+        & $say 'ZIP backup' (($names -contains 'My Game/CLAUDE.md') -and ($names -contains 'My Game/empty/')) "entries: $($names -join ', ')"
+    } catch { & $say 'ZIP backup' $false $_.Exception.Message }
+    finally { Remove-Item -LiteralPath $tmp -Recurse -Force -ErrorAction SilentlyContinue }
 }
 
 $script:Template = Find-Template

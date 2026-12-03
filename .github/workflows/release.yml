@@ -25,10 +25,14 @@ jobs:
 
       - name: Check the exe starts and its checks run
         shell: powershell
+        env:
+          RGT_RELEASE_TAG: ${{ github.ref_name }}
         run: |
           $p = Start-Process -FilePath 'build\RobloxGameMaker.exe' -ArgumentList '--selftest', 'build\selftest.txt' -Wait -PassThru
           Get-Content build\selftest.txt
           if ($p.ExitCode -ne 0 -or -not (Select-String -Path build\selftest.txt -Pattern '^\[\w+\] Git:' -Quiet)) { throw 'The self-test failed.' }
+          if (Select-String -Path build\selftest.txt -Pattern '^Self-check .*: FAILED' -Quiet) { throw 'A self-check failed.' }
+          if (@(Select-String -Path build\selftest.txt -Pattern '^Self-check .*: ok$').Count -lt 4) { throw 'Some self-checks did not run.' }
 
       - name: Publish the release
         shell: powershell

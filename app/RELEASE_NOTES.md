@@ -13,4 +13,6 @@ Get-FileHash ".\RobloxGameMaker.exe"
 ```
 The Hash it shows should match the one in `SHA256SUMS.txt` (capital or small letters don't matter).
 
+The app's **Check for updates** does this check itself before it installs an update, and the release is only published after the built exe has passed its own checks.
+
 The exe is built from this repo's code by GitHub Actions (`.github/workflows/release.yml`). The app itself is `app/RobloxGameMaker.ps1`, which you can read.
