@@ -22,7 +22,7 @@
 #          A game this window didn't see being made is asked about once before Claude, a shortcut or git runs in
 #          its folder (Confirm-GameTrusted), since a folder from someone else can run programs.
 #   Page 4 is about staying safe (signing in, keys, Remote Control).
-#   The Theme box (top right) picks Match Windows, Light or Dark (see "light and dark mode").
+#   The Text size and Theme boxes (bottom right) pick Normal or Large text and Match Windows, Light or Dark (see "light and dark mode").
 #
 # The template (CLAUDE.md, the skills, SETUP.md and the build plan templates) is downloaded with git from the
 # official GitHub page into %LOCALAPPDATA%\Roblox Game Maker\template, and can be updated from page 1.
@@ -82,6 +82,7 @@ $script:Form = $null
 $script:Busy = $false
 $script:Checking = $false
 $script:IconRound = 0
+$script:TextScale = 1.0
 $script:Pages = @()
 $script:NavButtons = @()
 $script:PageIndex = 0
@@ -704,8 +705,44 @@ function Initialize-Ui {
     $gr = [System.Drawing.Graphics]::FromHwnd([IntPtr]::Zero)
     $script:Scale = $gr.DpiX / 96.0
     $gr.Dispose()
-    $script:BaseFont = New-Object System.Drawing.Font('Segoe UI', 10)
+    Update-TextScale
+    $script:BaseFont = New-Object System.Drawing.Font('Segoe UI', (F 10))
     Update-ThemeChoice
+}
+
+function F([double]$Points) {
+    # a font size in points, made bigger when Text size is Large
+    [float]($Points * $script:TextScale)
+}
+
+function Update-TextScale {
+    $script:TextScale = 1.0
+    try { if ((Get-Settings).TextSize -eq 'large') { $script:TextScale = 1.25 } } catch {}
+}
+
+function Set-TextSize([string]$Choice) {
+    # changes every font in the open window at once. Controls that set their own font (bold, headings) are found
+    # first, since the others take theirs from the window.
+    $s = Get-Settings
+    $s.TextSize = $Choice
+    try { Save-Settings $s } catch {}
+    $old = $script:TextScale
+    Update-TextScale
+    $k = $script:TextScale / $old
+    if ($k -eq 1 -or -not $script:Form) { return }
+    $own = New-Object System.Collections.ArrayList
+    $stack = New-Object System.Collections.Stack
+    foreach ($c in $script:Form.Controls) { $stack.Push($c) }
+    while ($stack.Count) {
+        $c = $stack.Pop()
+        if (-not $c.Font.Equals($c.Parent.Font)) { [void]$own.Add($c) }
+        foreach ($k2 in $c.Controls) { $stack.Push($k2) }
+    }
+    $script:BaseFont = New-Object System.Drawing.Font('Segoe UI', (F 10))
+    $script:Form.SuspendLayout()
+    $script:Form.Font = $script:BaseFont
+    foreach ($c in $own) { $c.Font = New-Object System.Drawing.Font($c.Font.FontFamily, [float]($c.Font.Size * $k), $c.Font.Style) }
+    $script:Form.ResumeLayout()
 }
 
 function Invoke-Installer {
@@ -796,7 +833,7 @@ function Invoke-Installer {
     if ($verb) {
         $close.Text = 'Cancel'
         $go = New-Button $verb
-        $go.Font = New-Object System.Drawing.Font($script:BaseFont.FontFamily, 10, [System.Drawing.FontStyle]::Bold)
+        $go.Font = New-Object System.Drawing.Font($script:BaseFont.FontFamily, (F 10), [System.Drawing.FontStyle]::Bold)
         $buttons.Controls.Add($go)
         $form.AcceptButton = $go
     } else {
@@ -1312,7 +1349,9 @@ function Get-Settings {
     $remote = $false
     $lastCheck = ''
     $theme = 'system'
+    $textSize = 'normal'
     if ($s) {
+        if ("$($s.TextSize)" -eq 'large') { $textSize = 'large' }
         if ("$($s.Theme)" -in 'light', 'dark') { $theme = "$($s.Theme)" }
         if ($s.LastAppCheck) { $lastCheck = "$($s.LastAppCheck)" }
         if ($s.Parents) { $parents = @($s.Parents | ForEach-Object { "$_" }) }
@@ -1323,7 +1362,7 @@ function Get-Settings {
         if ($s.Pending) { $pending = @($s.Pending | ForEach-Object { [pscustomobject]@{ Parent = "$($_.Parent)"; Started = "$($_.Started)" } }) }
         if ($null -ne $s.RemoteDefault) { $remote = [bool]$s.RemoteDefault }
     }
-    [pscustomobject]@{ Parents = $parents; Games = $games; Pending = $pending; RemoteDefault = $remote; LastAppCheck = $lastCheck; Theme = $theme }
+    [pscustomobject]@{ Parents = $parents; Games = $games; Pending = $pending; RemoteDefault = $remote; LastAppCheck = $lastCheck; Theme = $theme; TextSize = $textSize }
 }
 
 function Save-Settings($s) {
@@ -1335,6 +1374,7 @@ function Save-Settings($s) {
         RemoteDefault = $s.RemoteDefault
         LastAppCheck = "$($s.LastAppCheck)"
         Theme = "$($s.Theme)"
+        TextSize = "$($s.TextSize)"
     }
     [IO.File]::WriteAllText($SettingsFile, ($o | ConvertTo-Json -Depth 5), (New-Object Text.UTF8Encoding($false)))
 }
@@ -1835,7 +1875,7 @@ function New-Label([string]$Text, [int]$Width = 0, [switch]$Bold, [float]$Size =
         $style = [System.Drawing.FontStyle]::Regular
         if ($Bold) { $style = [System.Drawing.FontStyle]::Bold }
         $sz = $script:BaseFont.Size
-        if ($Size -gt 0) { $sz = $Size }
+        if ($Size -gt 0) { $sz = F $Size }
         $l.Font = New-Object System.Drawing.Font($script:BaseFont.FontFamily, $sz, $style)
     }
     $l.Margin = New-Object System.Windows.Forms.Padding((S 3), (S 3), (S 3), (S 3))
@@ -1915,7 +1955,8 @@ function Get-StateColour([string]$State, $Dark = $script:Dark) {
 }
 
 # ---------------------------------------------------------------- light and dark mode
-# The Theme box (top right of the window) picks Match Windows, Light or Dark; it is kept in settings.json.
+# The Theme box (bottom right of the window) picks Match Windows, Light or Dark; it is kept in settings.json, like
+# the Text size box next to it (Normal or Large: Set-TextSize).
 # Light mode is Windows' own colours. Message boxes, the folder picker and scroll bars are drawn by Windows and stay
 # light (Windows has no supported way to make them dark in a program like this).
 
@@ -2107,7 +2148,7 @@ function Set-CheckRow([int]$i, $r) {
         if ($old) { $g.Controls.Remove($old); $old.Dispose() }
     }
     $glyph = New-Label (Get-Glyph $r.State)
-    $glyph.Font = New-Object System.Drawing.Font('Segoe UI Symbol', 13, [System.Drawing.FontStyle]::Bold)
+    $glyph.Font = New-Object System.Drawing.Font('Segoe UI Symbol', (F 13), [System.Drawing.FontStyle]::Bold)
     $glyph.ForeColor = Get-StateColour $r.State
     $text = New-Flow
     $title = $r.Name
@@ -2282,7 +2323,7 @@ function Show-Games {
         $row.MaximumSize = New-Object System.Drawing.Size($W, 0)
         if ($i.Kind -eq 'game') {
             $b = New-Button 'Keep building' (Act 'Keep building' 'game-build' $i.Path)
-            $b.Font = New-Object System.Drawing.Font($script:BaseFont.FontFamily, 10, [System.Drawing.FontStyle]::Bold)
+            $b.Font = New-Object System.Drawing.Font($script:BaseFont.FontFamily, (F 10), [System.Drawing.FontStyle]::Bold)
             $b.Enabled = (-not $blocked)
             $row.Controls.Add($b)
             $rc = New-Object System.Windows.Forms.CheckBox
@@ -2407,14 +2448,20 @@ function Show-Main {
     $form.Size = New-Object System.Drawing.Size([Math]::Min((S 960), $wa.Width), [Math]::Min((S 800), $wa.Height))
     $form.MinimumSize = New-Object System.Drawing.Size([Math]::Min((S 720), $wa.Width), [Math]::Min((S 500), $wa.Height))
 
-    # a plain line of text rather than a StatusStrip, which dark mode can't colour
-    $status = New-Object System.Windows.Forms.Label
+    # the bar along the bottom: what the window is doing on the left (a plain label rather than a StatusStrip,
+    # which dark mode can't colour), and the Text size and Theme boxes on the right
+    $status = New-Object System.Windows.Forms.TableLayoutPanel
     $status.Dock = 'Bottom'
-    $status.AutoSize = $false
-    $status.Height = S 26
-    $status.TextAlign = 'MiddleLeft'
-    $status.Padding = New-Object System.Windows.Forms.Padding((S 8), 0, 0, 0)
-    $script:StatusLabel = $status
+    $status.AutoSize = $true
+    $status.AutoSizeMode = 'GrowAndShrink'
+    $status.ColumnCount = 2
+    $status.RowCount = 1
+    [void]$status.ColumnStyles.Add((New-Object System.Windows.Forms.ColumnStyle('Percent', 100)))
+    [void]$status.ColumnStyles.Add((New-Object System.Windows.Forms.ColumnStyle('AutoSize')))
+    $status.Padding = New-Object System.Windows.Forms.Padding((S 8), (S 2), (S 8), (S 2))
+    $script:StatusLabel = New-Label ''
+    $script:StatusLabel.Anchor = 'Left'
+    $status.Controls.Add($script:StatusLabel, 0, 0)
 
     # page 1: check this PC
     $p1 = New-Object System.Windows.Forms.Panel
@@ -2559,7 +2606,7 @@ function Show-Main {
         'Then answer Claude''s questions with the arrow keys and Enter, or type your own answer. Sometimes it asks "Do you want to proceed?" before a command: see Staying safe.' + "`n`n" +
         'Leave the Claude window open while it works. Closing it stops Claude partway through.') $W))
     $script:StartButton = New-Button 'Start making my game'
-    $script:StartButton.Font = New-Object System.Drawing.Font($script:BaseFont.FontFamily, 12, [System.Drawing.FontStyle]::Bold)
+    $script:StartButton.Font = New-Object System.Drawing.Font($script:BaseFont.FontFamily, (F 12), [System.Drawing.FontStyle]::Bold)
     $script:StartButton.Margin = New-Object System.Windows.Forms.Padding((S 3), (S 14), (S 3), (S 14))
     $script:StartButton.Enabled = $false   # until the checks have run (Update-StartPage)
     $script:StartButton.Add_Click({ if ($script:Busy) { return }; try { Start-Setup } catch { Show-Info "Something went wrong: $($_.Exception.Message)" 'Error' } })
@@ -2644,10 +2691,8 @@ function Show-Main {
     $nav.Dock = 'Top'
     $nav.AutoSize = $true
     $nav.AutoSizeMode = 'GrowAndShrink'
-    $nav.ColumnCount = 2
+    $nav.ColumnCount = 1
     $nav.RowCount = 1
-    [void]$nav.ColumnStyles.Add((New-Object System.Windows.Forms.ColumnStyle('Percent', 100)))
-    [void]$nav.ColumnStyles.Add((New-Object System.Windows.Forms.ColumnStyle('AutoSize')))
     $nav.Padding = New-Object System.Windows.Forms.Padding((S 8), (S 6), (S 8), 0)
     $script:NavBar = $nav
     $navRow = New-Flow 'LeftToRight'
@@ -2672,11 +2717,22 @@ function Show-Main {
     }
     $nav.Controls.Add($navRow, 0, 0)
     $themeRow = New-Flow 'LeftToRight'
+    $sizeLabel = New-Label 'Text size'
+    $sizeLabel.Margin = New-Object System.Windows.Forms.Padding((S 3), 0, (S 3), 0)
+    $script:SizeBox = New-Object System.Windows.Forms.ComboBox
+    $script:SizeBox.DropDownStyle = 'DropDownList'
+    $script:SizeBox.Width = S 110
+    $script:SizeBox.Margin = New-Object System.Windows.Forms.Padding((S 3), 0, (S 14), 0)
+    foreach ($t in 'Normal', 'Large') { [void]$script:SizeBox.Items.Add($t) }
+    $script:SizeBox.SelectedIndex = [int]($script:TextScale -gt 1)
+    $script:SizeBox.Add_SelectedIndexChanged({ Set-TextSize (@('normal', 'large')[$script:SizeBox.SelectedIndex]) })
+    $themeRow.Controls.Add($sizeLabel)
+    $themeRow.Controls.Add($script:SizeBox)
     $themeLabel = New-Label 'Theme'
     $themeLabel.Margin = New-Object System.Windows.Forms.Padding((S 3), 0, (S 3), 0)
     $script:ThemeBox = New-Object System.Windows.Forms.ComboBox
     $script:ThemeBox.DropDownStyle = 'DropDownList'
-    $script:ThemeBox.Width = S 150
+    $script:ThemeBox.Width = S 160
     $script:ThemeBox.Margin = New-Object System.Windows.Forms.Padding((S 3), 0, 0, 0)
     foreach ($t in 'Match Windows', 'Light', 'Dark') { [void]$script:ThemeBox.Items.Add($t) }
     $script:ThemeBox.SelectedIndex = [Math]::Max(0, [array]::IndexOf(@('system', 'light', 'dark'), $script:ThemeChoice))
@@ -2685,7 +2741,7 @@ function Show-Main {
     $themeRow.Controls.Add($script:ThemeBox)
     $themeRow.Anchor = 'Right'
     Set-RowCentred $themeRow
-    $nav.Controls.Add($themeRow, 1, 0)
+    $status.Controls.Add($themeRow, 1, 0)
     # docking goes from the last one added: the status line and the page buttons first, then the pages fill the rest
     $form.Controls.Add($script:Body)
     $form.Controls.Add($nav)
