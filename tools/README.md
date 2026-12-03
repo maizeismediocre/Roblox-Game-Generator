@@ -3,6 +3,10 @@
 - `make-shortcuts.ps1` - makes the desktop shortcut for this game ("<Game> - Keep Building", with a Remote Control session named after the game; add `-NoRemoteControl` to leave that out).
   Run: `powershell -ExecutionPolicy Bypass -File tools\make-shortcuts.ps1 -ProjectDir "<this folder>" -Name "<Game Name>"`
 
+- `notify.ps1` - shows a Windows notification when Claude is waiting for you in this game: it finished about a minute ago and nobody has typed (`-Kind idle`), or it is asking before it runs something (`-Kind permission`). It names the game and, when the next item is a HUMAN CHECK, says what it is. Claude Code runs it in the background from the Notification hooks in `.claude/settings.json`.
+  Try it: `powershell -ExecutionPolicy Bypass -File tools
+otify.ps1 -Kind idle` (add `-DryRun` to print it instead).
+
 - `export_scripts.py` - copies every script out of the saved backup `.rbxl` into text files under `src/`, following the game tree (`src/ServerScriptService/Server/DataService.server.luau`), and deletes the files of scripts that no longer exist. The `save-game` skill runs it after every save, so git shows what changed in the code. `src/` is a copy only: the game doesn't read it. Needs Python 3.14 or newer and no add-ons (Studio packs place files with zstd, which older versions can't read).
   Run: `py -I tools/export_scripts.py "<Game> Backup.rbxl" src`
 
