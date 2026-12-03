@@ -8,7 +8,10 @@
 # both: it updates the template with git, and if the Releases page has a newer exe it opens that page. Running
 # the downloaded exe updates the installed copy (Invoke-Installer). See Update-All.
 # The exe started from anywhere other than %LOCALAPPDATA%\Roblox Game Maker (usually Downloads) is only the
-# installer: it installs or updates the copy there, opens it and closes (Invoke-Installer).
+# installer: it installs, updates or reinstalls the copy there and closes, and never just opens that copy
+# (Invoke-Installer). Installing also adds a Start menu shortcut and an entry in Settings > Apps (Register-App),
+# whose Uninstall runs the installed exe with --uninstall (Invoke-Uninstall). Uninstalling keeps the games and
+# the My games list.
 #
 #   Page 1 checks this PC: Git, the game template, Claude Code and its sign-in, Python, Roblox Studio and its
 #          MCP server, and the optional extras. Anything missing gets a button. Every install asks first and runs
@@ -50,6 +53,10 @@ $RepoMatch  = '(?i)^(https://github\.com/|git@github\.com:)maizeismediocre/Roblo
 $InstallDir = Join-Path $env:LOCALAPPDATA 'Roblox Game Maker\template'
 $AppHome    = Split-Path -Parent $InstallDir                 # %LOCALAPPDATA%\Roblox Game Maker
 $InstalledExe = Join-Path $AppHome 'Roblox Game Maker.exe'
+$DesktopLnk   = Join-Path ([Environment]::GetFolderPath('Desktop')) "$AppName.lnk"
+$StartMenuLnk = Join-Path ([Environment]::GetFolderPath('Programs')) "$AppName.lnk"
+# the entry in Settings > Apps (per user, so no administrator is needed)
+$UninstallKey = 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\RobloxGameMaker'
 # set by the exe launcher; empty when this script is run with powershell -File
 $AppExe     = ''
 $fromLauncher = Get-Variable -Name RgtExePath -ValueOnly -ErrorAction SilentlyContinue
@@ -666,25 +673,31 @@ function Initialize-Ui {
 }
 
 function Invoke-Installer {
-    # Started from anywhere other than the installed copy (usually Downloads), the exe is only the installer: it
-    # copies itself to %LOCALAPPDATA%\Roblox Game Maker, puts the shortcut on the desktop, opens the installed copy
-    # and closes. If the installed copy is already this version or newer, it just opens that.
+    # Started from anywhere other than the installed copy (usually Downloads), the exe is only the installer. It
+    # always shows its window and never just opens the installed copy:
+    #   - nothing installed: Install copies it to %LOCALAPPDATA%\Roblox Game Maker and puts the shortcut on the desktop;
+    #   - an older version installed: Update replaces it;
+    #   - the same version installed: Reinstall copies it again and puts the desktop shortcut back;
+    #   - a newer version installed: it only says so, so a newer copy is never swapped for an older one.
+    # After Install, Update or Reinstall it opens the installed copy if "Open ... now" is ticked.
     # So the app always runs from one place, and the update check reads the version that is in use.
     # $true when this copy is done and should close.
     if (-not $AppExe -or (Test-Inside $AppExe $InstalledExe)) { return $false }
     $mv = Get-ExeVersion $AppExe
     $iv = Get-ExeVersion $InstalledExe
-    if ($iv -and (-not $mv -or $iv -ge $mv)) {
-        try { Start-Process -FilePath $InstalledExe -WorkingDirectory $AppHome; return $true } catch { return $false }
+    $mode = 'install'
+    if ($iv) {
+        if (-not $mv -or $iv -gt $mv) { $mode = 'newer' }
+        elseif ($iv -eq $mv) { $mode = 'reinstall' }
+        else { $mode = 'update' }
     }
-    $update = [bool]$iv
     Initialize-Ui
-    $verb = 'Install'
-    if ($update) { $verb = 'Update' }
+    $verb = @{ install = 'Install'; update = 'Update'; reinstall = 'Reinstall'; newer = '' }[$mode]
     $W = S 460
 
     $form = New-Object System.Windows.Forms.Form
-    $form.Text = "$verb $AppName"
+    $form.Text = $AppName
+    if ($mode -eq 'install' -or $mode -eq 'update') { $form.Text = "$verb $AppName" }
     $form.Font = $script:BaseFont
     try { $form.Icon = [System.Drawing.Icon]::FromHandle((New-AppBitmap (S 32)).GetHicon()) } catch {}
     $form.StartPosition = 'CenterScreen'
@@ -702,65 +715,101 @@ function Invoke-Installer {
     $pic.Margin = New-Object System.Windows.Forms.Padding(0, (S 3), (S 12), 0)
     $row.Controls.Add($pic)
     $col = New-Flow 'TopDown'
-    if ($update) {
-        $col.Controls.Add((New-Label "Update $AppName to version $(Format-AppVersion $mv)" $W -Bold -Size 12))
-        $col.Controls.Add((New-Label "Version $(Format-AppVersion $iv) is installed on this PC. This replaces it with the new version. Your games, your settings and the game template stay as they are." $W))
-    } else {
-        $col.Controls.Add((New-Label "Install $AppName $(Format-AppVersion $mv)" $W -Bold -Size 12))
-        $col.Controls.Add((New-Label "This puts $AppName in your Windows user folder (no administrator needed):`n$AppHome`n`nIt also puts a '$AppName' shortcut on your desktop. Open it from that shortcut from now on." $W))
+    $useShortcut = "Open it with the '$AppName' shortcut on your desktop."
+    switch ($mode) {
+        'install' {
+            $col.Controls.Add((New-Label "Install $AppName $(Format-AppVersion $mv)" $W -Bold -Size 12))
+            $col.Controls.Add((New-Label "This puts $AppName in your Windows user folder (no administrator needed):`n$AppHome`n`nIt also puts a '$AppName' shortcut on your desktop and in the Start menu. Open it from there from now on. To remove it later, use Settings > Apps." $W))
+        }
+        'update' {
+            $col.Controls.Add((New-Label "Update $AppName to version $(Format-AppVersion $mv)" $W -Bold -Size 12))
+            $col.Controls.Add((New-Label "Version $(Format-AppVersion $iv) is installed on this PC. This replaces it with the new version. Your games, your settings and the game template stay as they are." $W))
+        }
+        'reinstall' {
+            $col.Controls.Add((New-Label "$AppName $(Format-AppVersion $iv) is already installed" $W -Bold -Size 12))
+            $col.Controls.Add((New-Label "$useShortcut`n`nIf a shortcut is missing or the app won't open, press Reinstall. It copies the app again and puts the shortcuts back. Your games, your settings and the game template stay as they are." $W))
+        }
+        'newer' {
+            $col.Controls.Add((New-Label "A newer $AppName is already installed" $W -Bold -Size 12))
+            $mine = ''
+            if ($mv) { $mine = " (version $(Format-AppVersion $mv))" }
+            $col.Controls.Add((New-Label "Version $(Format-AppVersion $iv) is on this PC, which is newer than this download$mine, so there is nothing to install. $useShortcut" $W))
+        }
     }
-    $col.Controls.Add((New-Label "When it has finished, $AppName opens, and you can delete this downloaded file." $W))
+    if ($mode -eq 'newer') {
+        $col.Controls.Add((New-Label 'You can delete this downloaded file.' $W))
+    } else {
+        $col.Controls.Add((New-Label 'When it has finished, you can delete this downloaded file.' $W))
+    }
+    $open = $null
+    if ($verb) {
+        $open = New-Object System.Windows.Forms.CheckBox
+        $open.Text = "Open $AppName when it has finished"
+        $open.AutoSize = $true
+        $open.Checked = $true
+        $open.Margin = New-Object System.Windows.Forms.Padding((S 3), (S 8), (S 3), 0)
+        $col.Controls.Add($open)
+    }
     $note = New-Label '' $W
     $note.Visible = $false
     $col.Controls.Add($note)
     $buttons = New-Flow 'LeftToRight'
     $buttons.Margin = New-Object System.Windows.Forms.Padding(0, (S 10), 0, 0)
-    $go = New-Button $verb
-    $go.Font = New-Object System.Drawing.Font($script:BaseFont.FontFamily, 10, [System.Drawing.FontStyle]::Bold)
-    $cancel = New-Button 'Cancel'
-    $cancel.DialogResult = 'Cancel'
-    $buttons.Controls.Add($go)
-    $buttons.Controls.Add($cancel)
+    $close = New-Button 'Close'
+    $close.DialogResult = 'Cancel'
+    if ($verb) {
+        $close.Text = 'Cancel'
+        $go = New-Button $verb
+        $go.Font = New-Object System.Drawing.Font($script:BaseFont.FontFamily, 10, [System.Drawing.FontStyle]::Bold)
+        $buttons.Controls.Add($go)
+        $form.AcceptButton = $go
+    } else {
+        $form.AcceptButton = $close
+    }
+    $buttons.Controls.Add($close)
     $col.Controls.Add($buttons)
     $row.Controls.Add($col)
     $form.Controls.Add($row)
-    $form.AcceptButton = $go
-    $form.CancelButton = $cancel
+    $form.CancelButton = $close
 
     $script:InstallDone = $false
     $script:InstallForm = $form
     $script:InstallNote = $note
     $script:InstallVerb = $verb
-    $script:InstallUpdate = $update
-    $go.Add_Click({
-        # the installed copy can't be replaced while it is open
-        $lock = New-Object System.Threading.Mutex($false, 'Local\RobloxGameMaker')
-        $free = $false
-        try { $free = $lock.WaitOne(0) } catch [System.Threading.AbandonedMutexException] { $free = $true }
-        if (-not $free) {
-            $lock.Dispose()
-            $script:InstallNote.Text = "$AppName is open. Close its window, then press $($script:InstallVerb) again."
-            $script:InstallNote.Visible = $true
-            return
-        }
-        try {
-            New-Item -ItemType Directory -Force -Path $AppHome | Out-Null
-            Copy-Item -LiteralPath $AppExe -Destination $InstalledExe -Force
-            if (-not $script:InstallUpdate) { [void](New-AppShortcut) }
-            $script:InstallDone = $true
-            $script:InstallForm.Close()
-        } catch {
-            $script:InstallNote.Text = "That didn't work: $($_.Exception.Message)`nClose any $AppName window and try again."
-            $script:InstallNote.Visible = $true
-        } finally {
-            $lock.ReleaseMutex()
-            $lock.Dispose()
-        }
-    })
+    # Install and Reinstall make the desktop shortcut; Update leaves the one that is there (or that was removed)
+    $script:InstallShortcut = $mode -ne 'update'
+    if ($verb) {
+        $go.Add_Click({
+            # the installed copy can't be replaced while it is open
+            $lock = New-Object System.Threading.Mutex($false, 'Local\RobloxGameMaker')
+            $free = $false
+            try { $free = $lock.WaitOne(0) } catch [System.Threading.AbandonedMutexException] { $free = $true }
+            if (-not $free) {
+                $lock.Dispose()
+                $script:InstallNote.Text = "$AppName is open. Close its window, then press $($script:InstallVerb) again."
+                $script:InstallNote.Visible = $true
+                return
+            }
+            try {
+                New-Item -ItemType Directory -Force -Path $AppHome | Out-Null
+                Copy-Item -LiteralPath $AppExe -Destination $InstalledExe -Force
+                if ($script:InstallShortcut) { [void](New-AppShortcut) }
+                Register-App
+                $script:InstallDone = $true
+                $script:InstallForm.Close()
+            } catch {
+                $script:InstallNote.Text = "That didn't work: $($_.Exception.Message)`nClose any $AppName window and try again."
+                $script:InstallNote.Visible = $true
+            } finally {
+                $lock.ReleaseMutex()
+                $lock.Dispose()
+            }
+        })
+    }
     $con = [RGT.Native]::GetConsoleWindow()
     if ($con -ne [IntPtr]::Zero) { [void][RGT.Native]::ShowWindow($con, 0) }
     [void]$form.ShowDialog()
-    if ($script:InstallDone) {
+    if ($script:InstallDone -and $open.Checked) {
         try { Start-Process -FilePath $InstalledExe -WorkingDirectory $AppHome } catch {
             [void][System.Windows.Forms.MessageBox]::Show("$AppName is installed, but it didn't open. Open it with the '$AppName' shortcut on your desktop.", $AppName, 'OK', 'Information')
         }
@@ -768,8 +817,88 @@ function Invoke-Installer {
     $true
 }
 
-function New-AppShortcut {
-    $file = Join-Path ([Environment]::GetFolderPath('Desktop')) "$AppName.lnk"
+function Register-App {
+    # the Start menu shortcut and the entry in Settings > Apps, so the app can be found from Start and uninstalled
+    # like any other. Per user, no administrator. Only for the installed exe: run with powershell -File, nothing is
+    # installed.
+    if (-not $AppExe -or -not (Test-Path -LiteralPath $InstalledExe)) { return }
+    try { [void](New-AppShortcut $StartMenuLnk) } catch {}
+    New-Item -Path $UninstallKey -Force | Out-Null
+    $vals = [ordered]@{
+        DisplayName     = $AppName
+        DisplayIcon     = $InstalledExe
+        InstallLocation = $AppHome
+        UninstallString = "`"$InstalledExe`" --uninstall"
+        URLInfoAbout    = $RepoUrl
+    }
+    $v = Get-ExeVersion $InstalledExe
+    if ($v) { $vals.DisplayVersion = Format-AppVersion $v }
+    foreach ($k in $vals.Keys) { New-ItemProperty -Path $UninstallKey -Name $k -Value $vals[$k] -PropertyType String -Force | Out-Null }
+    foreach ($k in 'NoModify', 'NoRepair') { New-ItemProperty -Path $UninstallKey -Name $k -Value 1 -PropertyType DWord -Force | Out-Null }
+}
+
+function Test-AppShortcut([string]$File) {
+    # $true for a shortcut this app made: it opens the installed exe, or the app's script in the installed template
+    if (-not (Test-Path -LiteralPath $File)) { return $false }
+    try { $l = (New-Object -ComObject WScript.Shell).CreateShortcut($File) } catch { return $false }
+    (Test-Inside $l.TargetPath $AppHome) -or ($l.Arguments -and $l.Arguments.ToLower().Contains($AppHome.ToLower() + '\'))
+}
+
+function Invoke-Uninstall {
+    # Settings > Apps > Uninstall runs the installed exe with --uninstall. This removes the app, its desktop and
+    # Start menu shortcuts, the game template, the games' cached icons and the Settings > Apps entry. The games
+    # stay in their own folders, and settings.json (the My games list and the choices made in the window) stays,
+    # so installing again brings the list back.
+    # A running exe can't delete itself, so cmd deletes it a few seconds after this closes.
+    Initialize-Ui
+    $lock = New-Object System.Threading.Mutex($false, 'Local\RobloxGameMaker')
+    $free = $false
+    try { $free = $lock.WaitOne(0) } catch [System.Threading.AbandonedMutexException] { $free = $true }
+    if (-not $free) {
+        $lock.Dispose()
+        [void][System.Windows.Forms.MessageBox]::Show("$AppName is open. Close its window, then uninstall it again.", "Uninstall $AppName", 'OK', 'Information')
+        return
+    }
+    try {
+        $msg = "This removes $AppName from this PC: the app, its desktop and Start menu shortcuts, and the game template it downloaded.`n`n" +
+            "Your games stay in their folders, and the list of them is kept, so if you install $AppName again they show up on My games.`n`nUninstall $AppName now?"
+        if ([System.Windows.Forms.MessageBox]::Show($msg, "Uninstall $AppName", 'YesNo', 'Question') -ne 'Yes') { return }
+        $failed = @()
+        foreach ($f in @($DesktopLnk, $StartMenuLnk)) {
+            if (Test-AppShortcut $f) { try { Remove-Item -LiteralPath $f -Force } catch { $failed += $f } }
+        }
+        $dirs = @($InstallDir, (Join-Path $AppHome 'icons'))
+        $dirs += @(Get-ChildItem -LiteralPath $AppHome -Directory -Filter 'template-old-*' -ErrorAction SilentlyContinue | ForEach-Object { $_.FullName })
+        foreach ($d in $dirs) {
+            if (Test-Path -LiteralPath $d) { try { Remove-Item -LiteralPath $d -Recurse -Force } catch { $failed += $d } }
+        }
+        $ico = Join-Path $AppHome "$AppName.ico"
+        if (Test-Path -LiteralPath $ico) { try { Remove-Item -LiteralPath $ico -Force } catch { $failed += $ico } }
+        if (Test-Path -LiteralPath $UninstallKey) { try { Remove-Item -LiteralPath $UninstallKey -Recurse -Force } catch { $failed += 'the entry in Settings > Apps' } }
+        if (Test-Path -LiteralPath $InstalledExe) {
+            if (Test-Inside $AppExe $InstalledExe) {
+                $sys = Join-Path $env:WINDIR 'System32'
+                # /s with quotes round the whole command: cmd then takes off only those outer quotes
+                $cmdArgs = "/d /s /c `"`"$(Join-Path $sys 'PING.EXE')`" -n 4 127.0.0.1 >nul & del /f /q `"$InstalledExe`"`""
+                Start-Process -FilePath (Join-Path $sys 'cmd.exe') -ArgumentList $cmdArgs -WorkingDirectory $sys -WindowStyle Hidden
+            } else {
+                try { Remove-Item -LiteralPath $InstalledExe -Force } catch { $failed += $InstalledExe }
+            }
+        }
+        if ($failed) {
+            $t = "$AppName is uninstalled, but these couldn't be removed (something may still be using them). You can delete them yourself:`n`n" + ($failed -join "`n")
+            [void][System.Windows.Forms.MessageBox]::Show($t, "Uninstall $AppName", 'OK', 'Warning')
+        } else {
+            [void][System.Windows.Forms.MessageBox]::Show("$AppName is uninstalled. Your games are still in their folders.", "Uninstall $AppName", 'OK', 'Information')
+        }
+    } finally {
+        $lock.ReleaseMutex()
+        $lock.Dispose()
+    }
+}
+
+function New-AppShortcut([string]$File = $DesktopLnk) {
+    $file = $File
     $sh = New-Object -ComObject WScript.Shell
     $l = $sh.CreateShortcut($file)
     $l.Description = 'Checks your PC and starts a new Roblox game with Claude'
@@ -2191,8 +2320,13 @@ function Invoke-SelfTest {
 $script:Template = Find-Template
 if ($WriteIcon) { Save-AppIcon $WriteIcon; return }
 if ($SelfTest) { Invoke-SelfTest; return }
-# the exe in Downloads (or anywhere but its installed place) only installs, then opens the installed copy
+# Settings > Apps > Uninstall starts the installed exe with --uninstall (read from the exe's own command line, so the
+# launcher needs no code for it)
+if ($AppExe -and ([Environment]::GetCommandLineArgs() -contains '--uninstall')) { Invoke-Uninstall; return }
+# the exe in Downloads (or anywhere but its installed place) is only the installer
 if (Invoke-Installer) { return }
+# an install from before the Start menu shortcut and the Settings > Apps entry gets them once
+if ($AppExe -and (Test-Inside $AppExe $InstalledExe) -and -not (Test-Path -LiteralPath $UninstallKey)) { try { Register-App } catch {} }
 # Only one window at a time: two could start two downloads into the same template folder, or two installs at once.
 # You can still make as many games as you like, one after another, from the one window.
 $script:OneWindow = New-Object System.Threading.Mutex($false, 'Local\RobloxGameMaker')

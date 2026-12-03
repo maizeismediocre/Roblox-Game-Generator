@@ -9,6 +9,8 @@
 // Built by app/build.ps1 with the C# compiler that comes with Windows (.NET Framework 4), so C# 5 only.
 //   RobloxGameMaker.exe                         opens the window
 //   RobloxGameMaker.exe --selftest <file>       runs the checks without a window and writes them to <file>
+//   RobloxGameMaker.exe --uninstall             uninstalls (Settings > Apps runs this). The script reads it from the
+//                                               command line itself, so this file needs no code for it.
 using System;
 using System.IO;
 using System.Reflection;
