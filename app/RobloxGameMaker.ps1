@@ -1255,6 +1255,7 @@ function Invoke-Action($a) {
         }
         'game-github' { Start-Process $a.Arg }
         'game-studio' { Open-GameInStudio $a.Arg }
+        'game-zip' { Save-GameZip $a.Arg.Path $a.Arg.Name }
         'game-store' {
             # the store page folder, with the description picked out. Claude writes them as the game grows; they
             # go on the game's Roblox page when it is published.
@@ -1542,6 +1543,59 @@ function Get-UniverseId([string]$PlaceId) {
     try { $u = "$(([Text.Encoding]::UTF8.GetString($json) | ConvertFrom-Json).universeId)" } catch { return $null }
     if ($u -match '^\d{1,20}$') { return $u }
     $null
+}
+
+function Save-GameZip([string]$Dir, [string]$Name, [string]$To = '') {
+    # a dated ZIP of the whole game folder (its git history and the Studio backup file included), for people
+    # without the GitHub backup. The zipping runs on another thread so the window keeps drawing.
+    # -To skips the save dialog (the tests use it).
+    $zip = $To
+    if (-not $zip) {
+        $d = New-Object System.Windows.Forms.SaveFileDialog
+        $d.Title = "Back up $Name"
+        $d.Filter = 'ZIP file (*.zip)|*.zip'
+        $d.FileName = (Get-CleanFileName $Name) + ' backup ' + (Get-Date -Format 'yyyy-MM-dd') + '.zip'
+        $d.InitialDirectory = [Environment]::GetFolderPath('MyDocuments')
+        $d.OverwritePrompt = $true
+        if ($d.ShowDialog($script:Form) -ne 'OK') { return }
+        $zip = $d.FileName
+    }
+    if (Test-Inside $zip $Dir) { Show-Info 'Save the backup outside the game folder, for example in Documents.'; return }
+    if (-not ('RGT.Zip' -as [type])) {
+        Add-Type -ReferencedAssemblies System.IO.Compression, System.IO.Compression.FileSystem -TypeDefinition @'
+using System.IO.Compression;
+using System.Threading.Tasks;
+namespace RGT {
+    public static class Zip {
+        public static Task Make(string dir, string file) {
+            return Task.Run(() => ZipFile.CreateFromDirectory(dir, file, CompressionLevel.Optimal, true));
+        }
+    }
+}
+'@
+    }
+    Set-Busy $true "Backing up $Name... a big game can take a minute."
+    $err = $null
+    try {
+        if (Test-Path -LiteralPath $zip) { Remove-Item -LiteralPath $zip -Force }
+        $task = [RGT.Zip]::Make($Dir, $zip)
+        while (-not $task.IsCompleted) { [System.Windows.Forms.Application]::DoEvents(); Start-Sleep -Milliseconds 50 }
+        if ($task.IsFaulted) { $err = $task.Exception.InnerException.Message }
+    } catch { $err = $_.Exception.Message } finally { Set-Busy $false '' }
+    if ($err) {
+        if (Test-Path -LiteralPath $zip) { Remove-Item -LiteralPath $zip -Force -ErrorAction SilentlyContinue }
+        Show-Info "The backup didn't finish: $err`n`nClose Roblox Studio and any Claude window for this game, then try again."
+        return
+    }
+    $mb = [Math]::Round((Get-Item -LiteralPath $zip).Length / 1MB, 1)
+    Show-Info "$Name is backed up ($mb MB):`n$zip`n`nTo use it, unzip it and press Add a game folder on My games. Keep it somewhere safe, like a USB stick or a cloud drive, and don't share it: it holds your game's server scripts."
+}
+
+function Get-CleanFileName([string]$Name) {
+    # a game name made safe to use in a file name
+    $n = ($Name -replace '[\/:*?"<>|]', '').Trim()
+    if (-not $n) { $n = 'Game' }
+    $n
 }
 
 function Open-GameInStudio([string]$Dir) {
@@ -2343,6 +2397,7 @@ function Show-Games {
             $row.Controls.Add((New-Button 'Store page' (Act 'Store page' 'game-store' $i.Path)))
         }
         if ($i.Kind -eq 'game') { $row.Controls.Add((New-Button 'Make desktop shortcut' (Act 'Make desktop shortcut' 'game-shortcut' $i.Path))) }
+        if ($i.Kind -eq 'game') { $row.Controls.Add((New-Button 'Back up to ZIP...' (Act 'Back up to ZIP' 'game-zip' @{ Path = $i.Path; Name = $i.Name }))) }
         $row.Controls.Add((New-Button 'Remove from list' (Act 'Remove from list' 'game-remove' $i.Path)))
         Set-RowCentred $row
         $flow.Controls.Add($row)
