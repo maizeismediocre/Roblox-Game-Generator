@@ -18,7 +18,7 @@
 #          in its own window, so you can see what it does.
 #   Page 2 starts Claude in the template with your choices for SETUP.md (genre, folder, GitHub, shortcut).
 #   My games (the third page) lists the games made from the template: Keep building, what's next, and whether a game is
-#          waiting for you (a HUMAN CHECK). Its list is kept in %LOCALAPPDATA%\Roblox Game Maker\settings.json.
+#          waiting for you (a HUMAN CHECK). Claude commands opens the README's list of them. Its list is kept in %LOCALAPPDATA%\Roblox Game Maker\settings.json.
 #          A game this window didn't see being made is asked about once before Claude, a shortcut or git runs in
 #          its folder (Confirm-GameTrusted), since a folder from someone else can run programs.
 #   Staying safe (the fourth page) covers signing in, keys and Remote Control.
@@ -78,6 +78,7 @@ $Links = @{
     Mcp     = 'https://create.roblox.com/docs/studio/mcp'
     Gh      = 'https://cli.github.com/'
     Pillow  = 'https://pypi.org/project/pillow/'
+    Commands = "$RepoUrl#handy-claude-commands"   # the README's list of Claude commands
 }
 $script:Form = $null
 $script:Busy = $false
@@ -310,7 +311,7 @@ function Test-Claude {
         return New-Row claude 'Claude Code' ok "Version $ver. The part of Claude that builds the game."
     }
     $acts = @()
-    $d = 'Not installed. It needs a Claude Pro or Max plan.'
+    $d = 'Not installed. It needs a paid Claude plan (Pro, Max, Ultra, Team or Enterprise).'
     if (Find-Exe git) { $acts += Act 'Install' 'claude-install' } else { $d += ' Install Git first.' }
     $acts += Act 'Install guide' url $Links.Claude
     New-Row claude 'Claude Code' bad $d $acts
@@ -326,20 +327,20 @@ function Test-SignIn {
         return New-Row signin $name warn "Couldn't read the sign-in status. Press Check again. If it keeps happening, sign in again or update Claude Code." @((Act 'Sign in' 'claude-login'))
     }
     if (-not $s.loggedIn) {
-        return New-Row signin $name bad 'Not signed in. Sign in with the Claude account that has your Pro or Max plan. Read the safety tips first if this is your first time.' @(
+        return New-Row signin $name bad 'Not signed in. Sign in with the Claude account that has your paid plan. Read the safety tips first if this is your first time.' @(
             (Act 'Sign in' 'claude-login'), (Act 'Safety tips' 'tips'))
     }
     $who = 'Signed in'
     if ($s.email) { $who = "Signed in as $($s.email)" }
     if ("$($s.authMethod)" -ne 'claude.ai') {
-        return New-Row signin $name warn "$who, but Claude Code is using '$($s.authMethod)' instead of a Claude plan. That is an Anthropic Console (API) account or key, billed for each use and separate from Pro or Max. To use your plan, sign out and then sign in with your Claude account." @(
+        return New-Row signin $name warn "$who, but Claude Code is using '$($s.authMethod)' instead of a Claude plan. That is an Anthropic Console (API) account or key, billed for each use. To use your plan, sign out and then sign in with your Claude account." @(
             (Act 'Sign out' 'claude-logout'), (Act 'Sign in' 'claude-login'))
     }
     $plan = "$($s.subscriptionType)".ToLower()
     if ($GoodPlans -notcontains $plan) {
         $shown = $plan
         if (-not $shown) { $shown = 'none' }
-        return New-Row signin $name warn "$who, but this account's plan ($shown) doesn't include Claude Code. It needs Pro or Max." @(
+        return New-Row signin $name warn "$who, but this account's plan ($shown) doesn't include Claude Code. It needs Pro, Max, Ultra, Team or Enterprise." @(
             (Act 'See plans' url $Links.Pricing), (Act 'Sign out' 'claude-logout'))
     }
     $planName = $plan.Substring(0, 1).ToUpper() + $plan.Substring(1)
@@ -1213,7 +1214,7 @@ function Invoke-DailyUpdateCheck {
 function Show-SignInTips([switch]$AskToGo) {
     $t = "Signing in to Claude safely`n`n" +
         "- A black window opens, then your web browser. Check the address bar shows claude.ai or claude.com before you sign in.`n" +
-        "- Choose your Claude account (the one with the Pro or Max plan). Anthropic Console is a different, pay-per-use account.`n" +
+        "- Choose your Claude account (the one with the paid plan). Anthropic Console is a different, pay-per-use account.`n" +
         "- Nobody needs your password or sign-in codes: not this window, not Claude, not the template. If anything else asks for them, don't give them.`n" +
         "- If the black window asks you to paste a code from the browser, paste it only there. Anyone who gets that code can use your Claude account.`n" +
         "- Your sign-in is saved in your Windows user folder, not in a game folder, so it never goes into git or onto GitHub.`n" +
@@ -2959,6 +2960,7 @@ function Show-Main {
     $mcpWarn.Margin = New-Object System.Windows.Forms.Padding((S 3), 0, (S 3), (S 3))
     $flow.Controls.Add($mcpWarn)
     $flow.Controls.Add((New-Label ('Answer Claude with the arrow keys and Enter. If it asks "Do you want to proceed?", the Staying safe page says when to choose Yes.' + "`n`n" +
+        'Claude uses Opus unless someone changed it. Anthropic recommends Opus for coding and other complex work: type /model in Claude to check.' + "`n`n" +
         'Leave the Claude window open until it says it has finished.') $W))
 
     # the bottom of page 2, always in view
@@ -2992,6 +2994,7 @@ function Show-Main {
     $gbar = New-Flow 'LeftToRight'
     $gbar.Controls.Add((New-Button 'Refresh' (Act 'Refresh' 'games-refresh')))
     $gbar.Controls.Add((New-Button 'Add a game folder...' (Act 'Add a game folder' 'games-add')))
+    $gbar.Controls.Add((New-Button 'Claude commands' (Act 'Claude commands' url $Links.Commands)))
     $top.Controls.Add($gbar)
     $top.Margin = New-Object System.Windows.Forms.Padding(0, 0, 0, (S 10))
     $lg.Controls.Add($top, 0, 0)
@@ -3016,7 +3019,7 @@ function Show-Main {
     $safety = @(
         @('Signing in to Claude', @(
             'Sign in only with the Sign in button on page 1, or by typing /login in Claude. Both open Claude''s own sign-in page in your web browser. Check the address bar shows claude.ai or claude.com before you sign in.',
-            'Choose your Claude account (the one with the Pro or Max plan). Anthropic Console is a different account that is billed for each use.',
+            'Choose your Claude account (the one with the paid plan). Anthropic Console is a different account that is billed for each use.',
             'Nobody needs your password or sign-in codes: not this window, not Claude, not the template. If a message, website, video or person asks for them, don''t give them.',
             'If the sign-in window asks you to paste a code from the browser, paste it only into that window. Anyone who gets that code can use your Claude account.',
             'Your sign-in is saved in the .claude folder in your Windows user folder, not in a game folder, so it never goes into git or onto GitHub. Never copy that folder into a game folder or send it to anyone.',

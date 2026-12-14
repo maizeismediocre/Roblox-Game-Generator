@@ -2,7 +2,7 @@
 
 Roblox Game Maker and this template are not made by or affiliated with Roblox Corporation.
 
-> **Disclaimer:** this guide is written for the **Claude Code terminal app (CLI)**, which Roblox Game Maker installs and starts for you. Using the Claude desktop app instead may not allow certain features this template relies on, such as the shortcut on your Windows desktop that starts Claude with a named Remote Control session and type the first message for you, and some typed commands. The normal chat in the Claude app can't build the game at all (it can't run the scripts, saves or git).
+> **Disclaimer:** this guide is written for the **Claude Code terminal app (CLI)**, which Roblox Game Maker installs and starts for you. The Code tab in the Claude desktop app also runs Claude Code, but **Keep building** and the game's desktop shortcut always open the terminal app (they name the Remote Control session after your game and type the first message for you), and a few typed commands don't work in the desktop app. The desktop app has Remote Control too: type `/rc` there. The template is made for Claude Code, so the normal chat in the Claude app can't build the game with it.
 
 A starter kit for making a Roblox game with Claude Code doing the building through the Roblox Studio MCP. Claude asks what genre you want (or rolls a random one you can reroll), invents an original game idea, writes a full step-by-step build plan for it, and then builds and tests the game in Studio task by task. It works on its own for hours at a time and stops for you at a few points: an early "is it fun?" check, a sign-off before the store pictures, publishing, and a look at the first week's player numbers. Games that depend on how the controls feel (racing, parkour, sports) get short controls checks too.
 
@@ -13,7 +13,7 @@ You don't need to know how to code. You do need a Windows PC, a Roblox account a
 |------|---------|------|
 | Roblox account | Yes | https://www.roblox.com/account/signupredir |
 | Roblox Studio | Yes | https://create.roblox.com/docs/studio/setup |
-| Claude Pro or Max plan (the free plan doesn't include Claude Code) | Yes | https://claude.com/pricing |
+| A paid Claude plan: Pro, Max, Ultra, Team or Enterprise (the free plan doesn't include Claude Code) | Yes | https://claude.com/pricing |
 | Roblox Game Maker (the setup window; it downloads the template, with Claude's rules and skills) | Yes | https://github.com/maizeismediocre/Roblox-Game-Generator/releases/latest |
 | Git for Windows (the window can install it) | Yes | https://git-scm.com/downloads/win |
 | Claude Code (the window can install it) | Yes | https://code.claude.com/docs/en/setup |
@@ -40,7 +40,7 @@ You don't need to know how to code. You do need a Windows PC, a Roblox account a
    - **Install** (Git, Claude Code, Python, the optional extras): the window says what it installs and where from, then opens a separate window so you can watch. Windows may ask for permission: say **Yes**. When that window says it has finished, press a key to close it and the list updates.
    - **Download** (the game template): downloads the template, with Claude's rules (`CLAUDE.md`), its skills and the build plan templates, from the official GitHub page into `%LOCALAPPDATA%\Roblox Game Maker\template`. You never need to open that folder.
    - **Check for updates** (the **Roblox Game Maker** line): one check for both the game template and the app. The window also does this once a day when it opens, and only says something when there is an update. It lists what's new and asks once. A newer template is updated straight away (games you already made don't change). A newer app is downloaded from the official Releases page and checked against the release's `SHA256SUMS.txt`, then the window closes and the installer opens: press **Update**. It replaces the old version and opens it, and the shortcuts open the new one from then on. If the download doesn't work, the Releases page opens instead with the steps to do it by hand.
-   - **Sign in** (Claude): read the safety tips it shows, then your browser opens Claude's sign-in page. Choose your Claude account with the Pro or Max plan. The window never sees your password or sign-in codes. It only asks Claude Code whether you're signed in, which account and which plan.
+   - **Sign in** (Claude): read the safety tips it shows, then your browser opens Claude's sign-in page. Choose your Claude account with the paid plan. The window never sees your password or sign-in codes. It only asks Claude Code whether you're signed in, which account and which plan.
    - **Show me how** (Studio link, the MCP server): the steps for turning on the setting inside Studio (also in step 4 below).
    - **Test connection** (Studio link, the MCP server): with Studio open, starts Studio's MCP server the same way Claude does and asks it which Studio windows are connected. It tells you whether Claude can reach Studio, and whether a place is open in it yet.
 5. When the top items are green, page 1 says **All set**. Optional items (the picture add-ons Pillow and NumPy, GitHub backup) can be left for later.
@@ -74,7 +74,7 @@ Claude Code on Windows works best with Git already installed, so do this step fi
 2. Close and reopen PowerShell, type `git --version` and press Enter. If it shows something like `git version 2.x`, it worked.
 
 ### 3. Claude Code
-Claude Code is the version of Claude that can work with files and programs on your PC. It needs a Claude **Pro or Max** plan (https://claude.com/pricing; the free plan can't use it). Full install guide: https://code.claude.com/docs/en/setup
+Claude Code is the version of Claude that can work with files and programs on your PC. It needs a paid Claude plan: **Pro**, **Max**, **Ultra**, **Team** or **Enterprise** (https://claude.com/pricing; the free plan can't use it). Full install guide: https://code.claude.com/docs/en/setup
 1. Open PowerShell.
 2. Paste this and press Enter. It shows nothing while it downloads, so wait until the prompt (`PS C:\...>`) comes back:
    ```
@@ -158,7 +158,7 @@ Already have an older Python? Install 3.14 as well; the old one can stay. `py` u
    Claude will also sometimes ask **"Do you want to proceed?"** before running a command or changing a file. The template already approves its own everyday commands (saving, git, its picture and save tools), so this mostly comes up for something new. Pick **Yes**, or **Yes, and don't ask again** for that kind of command, so it asks less often. Pick plain **Yes** (or **No**, then ask Claude what it's for) when the command installs something, deletes files outside the game folder, or is one you don't recognise. "Don't ask again" stays on for that whole kind of command in future sessions too.
    - **Game idea:** Claude shows a short pitch card. Say yes, ask for a new idea, change the genre, or type what you'd like changed. Then it asks about the game's name.
    - **Shortcut** (only if you ticked it in the window, or asked here without the window): a **<Game> - Keep Building** shortcut on your Windows desktop. It opens Claude in the game folder and carries on with the next task (it types "read instructions.md and continue" for you). Want to ask Claude something or request a change instead? Press **Esc** once it starts and type your message.
-   - **Remote Control** (chosen in the window, or asked here without it): turns on Remote Control when Claude builds the game (the same as typing `/rc` in Claude). It lets you watch and control your Claude session from the Claude app on your phone, or from https://claude.ai/code on another computer. This is useful because building takes hours, and Claude often stops to ask a question or "Do you want to proceed?". With Remote Control you can answer from your phone instead of the build sitting and waiting until you're back at your PC. To use it, sign in to the Claude app with the same account and open the session named after your game. To get a phone notification when Claude needs an answer, type `/config` in Claude and turn on **Push when actions required**. Your PC must stay on with the Claude window open, because the work still happens there. Anyone signed in to your Claude account can control the session, so for extra safety turn on **Require trusted devices** in your Claude account settings. Said no? You can still turn it on for one session by typing `/rc` in Claude.
+   - **Remote Control** (chosen in the window, or asked here without it): turns on Remote Control when Claude builds the game (the same as typing `/rc` in Claude). It lets you watch and control your Claude session from the Claude app on your phone, or from https://claude.ai/code on another computer. This is useful because building takes hours, and Claude often stops to ask a question or "Do you want to proceed?". With Remote Control you can answer from your phone instead of the build sitting and waiting until you're back at your PC. To use it, sign in to the Claude app with the same account and open the session named after your game. To get a phone notification when Claude needs an answer, type `/config` in Claude and turn on **Push when actions required**. Your PC must stay on with the Claude window open, because the work still happens there. Anyone signed in to your Claude account can control the session, so for extra safety turn on **Require trusted devices** in your Claude account settings. On a Team or Enterprise plan, an owner of the plan has to allow Remote Control first. Said no? You can still turn it on for one session by typing `/rc` in Claude.
 6. When setup says it's done, close that Claude window (it's still in the template folder, not your game's folder).
 7. Open **Roblox Game Maker** (the desktop shortcut), go to the **My games** page and press **Keep building** for your game. Claude starts **Build Phase 1**. (If you made a **<Game> - Keep Building** shortcut, double-clicking it does the same.)
    Without the window? Open your new **game folder** (the one inside the folder you chose in step 3, not the template) in PowerShell (see "How to use PowerShell" in Part 1), type `claude`, press Enter, then type `read instructions.md and continue` and press Enter.
@@ -174,6 +174,7 @@ Already have an older Python? Install 3.14 as well; the old one can stay. `py` u
 - **Saving:** after every finished item Claude saves the game in the background (Save to Roblox, then it downloads that save as the backup file). This needs the **full access** permission above, and you can keep using your PC.
 - **Hands off when Claude clicks:** for the very first save, and whenever a background save fails, Claude saves the old way instead: it moves your **real mouse and keyboard**, brings Studio to the front, and clicks through the menus. You can't use your PC while it does this: if you move the mouse, type, or switch windows, its clicks can land in the wrong place, and the save fails or something else gets clicked. Claude does the same for 2-player tests and model pictures. If you see Studio come to the front and the mouse move by itself, leave the PC alone until it stops. If a save goes wrong because you used the PC, tell Claude and it will save again.
 - Claude sometimes takes pictures of the **whole screen** to check Studio: when it clicks through menus (the first save, or a save that couldn't run in the background), during 2-player tests, when it takes pictures of models or the store page, and when Studio won't open. The picture shows everything on your screen, not just Studio, and it is sent to Claude, so keep private things (emails, passwords, bank pages, chats) closed or minimised while it works.
+- **Model:** on paid plans Claude Code uses Opus unless someone changed it, and Anthropic recommends Opus for coding and other complex, multi-step work. To check, type `/model` and press Enter; if it shows another model, pick Opus.
 - **Effort level:** each time Claude stops, it says which effort level suits the next task. To change it, type `/effort high` (or `/effort medium`) and press Enter before you tell it to continue. Higher effort gives better 3D models and art but uses more of your Claude plan.
 - **Notifications:** when Claude has been waiting for you for about a minute, or is asking before it runs something, Windows shows a notification naming the game (and the check, if it's your turn for a HUMAN CHECK). So you can do other things while it builds. Turn them off in Windows' **Settings > System > Notifications** (they come from **Windows PowerShell**) if you don't want them.
 - **To stop Claude** in the middle of something, press **Esc**. Type a message to tell it what to do next.
@@ -187,7 +188,22 @@ Already have an older Python? Install 3.14 as well; the old one can stay. `py` u
    - Or close the window and press **Keep building** again.
 
 ### Usage limits
-Claude Pro/Max plans have usage limits. If Claude says you've hit your limit, it tells you when it resets. Leave Studio and Claude open and, after the reset, type `continue`. If you closed everything, press **Keep building** in Roblox Game Maker (Claude opens Studio with the game itself): Claude saves its place in git as it goes and picks up where it left off.
+Claude plans have usage limits. Type `/usage` to see yours. If Claude says you've hit your limit, it tells you when it resets. Leave Studio and Claude open and, after the reset, type `continue`. If you closed everything, press **Keep building** in Roblox Game Maker (Claude opens Studio with the game itself): Claude saves its place in git as it goes and picks up where it left off.
+
+### Handy Claude commands
+Type these in the Claude window and press Enter. The **Claude commands** button on Roblox Game Maker's **My games** page opens this list.
+| Command or key | What it does |
+|----------------|--------------|
+| `continue` | Carries on with the next task (after `/clear`, a usage limit or a check Claude asked you to do) |
+| **Esc** | Stops Claude in the middle of something. Then type what it should do instead |
+| `/clear` | Starts a fresh conversation when Claude says "Good time to /clear now" |
+| `/effort high` or `/effort medium` | Sets how hard Claude thinks (see **Effort level** above) |
+| `/model` | Shows which model Claude uses, and lets you switch it back to Opus |
+| `/usage` | Shows your plan's usage limits |
+| `/rc` | Turns on Remote Control for this session, so you can answer from your phone |
+| `/mcp` | Reconnects the Studio tools if you opened Studio after Claude |
+| `/login` | Signs in to Claude again |
+| `/exit` | Closes Claude |
 
 ---
 
@@ -197,7 +213,7 @@ Claude Pro/Max plans have usage limits. If Claude says you've hit your limit, it
 | `claude` is "not recognized" | Close and reopen PowerShell after installing. If it still fails, reinstall Claude Code (Part 1, step 3), or see https://code.claude.com/docs/en/troubleshoot-install. |
 | `git` is "not recognized" | Close and reopen PowerShell after installing Git. If it still fails, run the Git installer again (Part 1, step 2). |
 | `py` is "not recognized", or Claude says Python is missing or too old | Install Python 3.14 (Part 1, step 6), then close and reopen PowerShell and start Claude again. |
-| Claude says it can't log in, or your plan doesn't include Claude Code | Claude Code needs a Pro or Max plan. Type `/login` in Claude to sign in again. |
+| Claude says it can't log in, or your plan doesn't include Claude Code | Claude Code needs a paid plan (Pro, Max, Ultra, Team or Enterprise). Type `/login` in Claude to sign in again. |
 | Claude says it can't open Studio, or Studio is waiting for a sign-in | Sign in to Roblox Studio (it remembers you after that), then type `continue`. If Studio shows an auto-recovery message, Claude asks you before opening the recovered file, because it may have unsaved work that isn't in the cloud save. |
 | Claude saves with your mouse again, or says a permission is "not granted" / "Scope not authorized", or MCP Permissions shows **Custom** instead of **Full access** | Open Studio with your game (permissions are saved per game, so check with the right game open), then Assistant > **...** > **Settings** > **MCP Permissions** and pick **Full access** again. **Custom** only means a single permission was switched on or off after a level was picked (for example when you approved a permission Claude asked for), so pick Full access again to be sure everything is on. Permissions only work in a game saved to Roblox, not in a local `.rbxl` file. Then type `continue`: Claude uses the background save again from the next save. |
 | Claude says the Studio tools aren't connected | Studio must be open with a place, and its MCP server on (Part 1, step 4). If you opened Studio *after* Claude, type `/mcp` in Claude, pick **Roblox_Studio** and choose **Reconnect** (or type `/exit` and start Claude again). In Studio, **Assistant > ... > Settings > MCP Servers** shows a green light and "1 client connected" when Claude is connected. |
