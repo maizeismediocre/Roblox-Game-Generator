@@ -338,9 +338,9 @@ function Test-SignIn {
     }
     $plan = "$($s.subscriptionType)".ToLower()
     if ($GoodPlans -notcontains $plan) {
-        $shown = $plan
-        if (-not $shown) { $shown = 'none' }
-        return New-Row signin $name warn "$who, but this account's plan ($shown) doesn't include Claude Code. It needs Pro, Max, Ultra, Team or Enterprise." @(
+        $what = "Claude Code didn't say which plan this account has"
+        if ($plan) { $what = "the plan name '$plan' isn't one this window knows" }
+        return New-Row signin $name warn "$who, but $what, so this window can't tell whether the plan includes Claude Code. Claude Code needs Pro, Max, Ultra, Team or Enterprise (not the free plan). If your plan is one of those, you can carry on." @(
             (Act 'See plans' url $Links.Pricing), (Act 'Sign out' 'claude-logout'))
     }
     $planName = $plan.Substring(0, 1).ToUpper() + $plan.Substring(1)
